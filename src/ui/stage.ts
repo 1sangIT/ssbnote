@@ -24,7 +24,7 @@ export interface StageCallbacks {
 }
 
 type Op =
-  | { type: 'ink'; stroke: Stroke; straight: boolean; anchor: Pt; hold?: ReturnType<typeof setTimeout> }
+  | { type: 'ink'; stroke: Stroke; real: boolean; straight: boolean; anchor: Pt; hold?: ReturnType<typeof setTimeout> }
   | { type: 'erase'; strokes: Stroke[]; last: Pt }
   | { type: 'lasso'; path: Pt[] }
   | { type: 'moveInk'; start: Pt; dx: number; dy: number }
@@ -608,8 +608,10 @@ export class Stage {
         else { this.selectedStrokes.clear(); this.op = { type: 'lasso', path: [p] }; this.cb.selection(); this.invalidate('ink'); }
       } else {
         const hl = tool === 'hl';
-        const real = e.pointerType === 'pen';
-        this.op = { type: 'ink', straight: settings.ruler, anchor: p, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
+        // 필압을 끄면 압력을 0.5로 고정해 균일한 굵기로 그린다(pressure: true = 속도 흉내도 끔)
+        const real = e.pointerType === 'pen' && settings.penPressure;
+        const uniform = !settings.penPressure;
+        this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
         this.armHold();
       }
     }
@@ -656,7 +658,7 @@ export class Stage {
         const n = pts.length;
         if (Math.hypot(q.x - pts[n - 3], q.y - pts[n - 2]) * this.view.scale < 0.4) continue;
         // pointerup의 압력은 0이므로 직전 값을 사용
-        pts.push(q.x, q.y, op.stroke.pressure ? (final ? pts[n - 1] : c.pressure || pts[n - 1]) : 0.5);
+        pts.push(q.x, q.y, op.real ? (final ? pts[n - 1] : c.pressure || pts[n - 1]) : 0.5);
       }
     } else if (op.type === 'erase') {
       for (const c of events) this.eraseTo(this.pagePoint(c));

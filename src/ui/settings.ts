@@ -16,6 +16,8 @@ export interface Settings {
   eink: boolean;
   /** 펜 옆 버튼을 누른 채 그을 때 */
   penButton: 'eraser' | 'none';
+  /** 필압에 따라 굵기를 바꾼다. 끄면 균일한 굵기 */
+  penPressure: boolean;
   twoFingerUndo: boolean;
   holdStraight: boolean;
   /** 펜·형광펜을 항상 직선으로 */
@@ -34,7 +36,7 @@ const KEY = 'tour-note-settings';
 const defaults: Settings = {
   penOnly: null, palmSize: DEFAULT_ARBITER.palmSize, penColor: PEN_COLORS[0][0], penSize: PEN_SIZES[1],
   hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, sidebar: null,
-  penButton: 'eraser', twoFingerUndo: true, holdStraight: true, ruler: false,
+  penPressure: false, penButton: 'eraser', twoFingerUndo: true, holdStraight: true, ruler: false,
 };
 
 function load(): Settings {

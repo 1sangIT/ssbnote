@@ -105,7 +105,7 @@ await check('노트북 생성과 편집 화면', async () => {
   assert.equal((await state()).count, 1);
 });
 
-await check('펜 필기: 좌표 정확도, 필압 저장, 자동 저장, 펜 전용 자동 켜짐', async () => {
+await check('펜 필기: 좌표 정확도, 균일한 굵기(필압 끔), 자동 저장, 펜 전용 자동 켜짐', async () => {
   await btn('빨강').click();
   const a = await at(100, 100), b = await at(300, 200);
   await penStroke([a, b]);
@@ -115,9 +115,20 @@ await check('펜 필기: 좌표 정확도, 필압 저장, 자동 저장, 펜 전
   assert.ok(Math.abs(pts[0] - 100) < 1 && Math.abs(pts[1] - 100) < 1, `start ${pts.slice(0, 2)}`);
   assert.ok(Math.abs(pts.at(-3) - 300) < 1 && Math.abs(pts.at(-2) - 200) < 1, `end ${pts.slice(-3)}`);
   assert.equal(s.strokes[0].pressure, true);
-  assert.ok(new Set(pts.filter((_, i) => i % 3 === 2).map((v) => v.toFixed(2))).size > 2, '필압 변화');
+  assert.deepEqual([...new Set(pts.filter((_, i) => i % 3 === 2))], [0.5], '기본은 균일한 굵기');
   assert.equal(await btn('펜 전용').getAttribute('aria-pressed'), 'true');
   await saved();
+});
+
+await check('필압 켜기: 설정하면 압력 변화가 저장되고, 다시 끌 수 있다', async () => {
+  const toggle = async (on) => { await more('설정 (펜·손바닥·E-Ink)'); await dialog().getByLabel('필압에 따라 굵기 바꾸기').setChecked(on); await btn('저장', dialog()).click(); };
+  await toggle(true);
+  await penStroke([await at(100, 240), await at(300, 260)]);
+  const pts = (await state()).strokes.at(-1).points;
+  assert.ok(new Set(pts.filter((_, i) => i % 3 === 2).map((v) => v.toFixed(2))).size > 2, '필압 변화');
+  await toggle(false);
+  await btn('실행 취소').click();
+  assert.equal((await state()).strokes.length, 1);
 });
 
 await check('펜 전용: 손가락은 선을 만들지 않고, 확대 상태에서 이동만 한다', async () => {
