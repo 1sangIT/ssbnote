@@ -8,6 +8,11 @@ const API_SECRET = '여기에-16자-이상의-새-비밀번호';
 
 const FOLDER_NAME = 'SSBNOTE_Sync';
 const PROTOCOL = 1;
+const MAX_CHUNK = 4 * 1024 * 1024;
+const MAX_BODY = 6 * 1024 * 1024;
+const MAX_PARTS = 64; // 파일당 최대 256 MiB
+const MAX_ASSETS = 500;
+const MAX_NOTE_BYTES = 256 * 1024 * 1024;
 const KEEP_STATES = 5; // 노트북별로 보관하는 이전 상태 수
 
 /** 처음 한 번 편집기에서 실행해 Drive 권한을 승인한다. */
@@ -21,11 +26,15 @@ function doGet() {
 
 function doPost(e) {
   try {
+    if (!e || !e.postData || typeof e.postData.contents !== 'string' || e.postData.contents.length > MAX_BODY) throw new Error('요청 크기가 너무 크거나 형식이 잘못되었습니다.');
     const req = JSON.parse(e.postData.contents);
+    if (!req || typeof req !== 'object' || Array.isArray(req)) throw new Error('잘못된 요청입니다.');
     if (API_SECRET.indexOf('여기에') === 0 || API_SECRET.length < 16) return json_({ ok: false, error: '스크립트의 API_SECRET을 16자 이상으로 바꾼 뒤 다시 배포하세요.' });
     if (req.secret !== API_SECRET) return json_({ ok: false, error: '비밀번호가 일치하지 않습니다.' });
     const actions = { ping: ping_, list: list_, head: head_, has: has_, put: put_, get: get_, commit: commit_ };
-    if (!actions.hasOwnProperty(req.action)) return json_({ ok: false, error: '알 수 없는 요청입니다.' });
+    if (!Object.prototype.hasOwnProperty.call(actions, req.action)) return json_({ ok: false, error: '알 수 없는 요청입니다.' });
+    budget_();
+    validateRequest_(req);
     const result = actions[req.action](req);
     result.ok = true;
     return json_(result);
@@ -42,13 +51,13 @@ function syncFolder_() {
   return found.hasNext() ? found.next() : DriveApp.getRootFolder().createFolder(FOLDER_NAME);
 }
 function safe_(value) {
-  const s = String(value);
+  const s = typeof value === 'string' ? value : '';
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(s)) throw new Error('잘못된 식별자입니다.');
   return s;
 }
 function part_(value) {
-  const n = Number(value);
-  if (!(n >= 0 && n < 10000 && n === Math.floor(n))) throw new Error('잘못된 조각 번호입니다.');
+  const n = value;
+  if (!(n >= 0 && n < MAX_PARTS && n === Math.floor(n))) throw new Error('잘못된 조각 번호입니다.');
   return n;
 }
 function file_(folder, name) {
@@ -94,10 +103,11 @@ function put_(req) {
   const folder = syncFolder_();
   const name = blobName_(req.key, req.part);
   const bytes = Utilities.base64Decode(req.data);
+  if (bytes.length > MAX_CHUNK) throw new Error('조각은 4 MiB 이하여야 합니다.');
   const old = file_(folder, name);
   if (old) {
     if (old.getSize() === bytes.length) return {};
-    old.setTrashed(true);
+    throw new Error('기존 파일 조각과 크기가 다릅니다. 기존 자료를 보호하기 위해 중단했습니다.');
   }
   folder.createFile(Utilities.newBlob(bytes, 'application/octet-stream', name));
   return {};
@@ -115,10 +125,12 @@ function commit_(req) {
     const folder = syncFolder_();
     const current = readIndex_(folder, req.id);
     if ((current ? current.rev : 0) !== req.baseRev) return { conflict: true };
-    const next = req.index;
+    const next = JSON.parse(JSON.stringify(req.index));
     [next.state].concat(next.assets).forEach(function (blob) {
       for (let i = 0; i < blob.parts; i++) {
-        if (!file_(folder, blobName_(blob.key, i))) throw new Error('올리지 않은 조각이 있어 확정하지 않았습니다.');
+        const f = file_(folder, blobName_(blob.key, i));
+        const expected = Math.min(MAX_CHUNK, blob.size - i * MAX_CHUNK);
+        if (!f || f.getSize() !== expected) throw new Error('올린 조각의 개수 또는 크기가 맞지 않아 확정하지 않았습니다.');
       }
     });
     next.id = safe_(req.id);
@@ -139,5 +151,64 @@ function commit_(req) {
     return { rev: next.rev };
   } finally {
     lock.releaseLock();
+  }
+}
+
+/** 인증 후의 전체 요청량만 제한한다. IP별 방어/공개 URL DoS 방어는 아니다.
+ * Cache는 최선 노력이며 Google 실행 쿼터 자체를 보호하지 못한다. */
+function budget_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'ssbnote-budget-' + Math.floor(Date.now() / 600000);
+    const count = Number(cache.get(key) || 0);
+    if (count >= 1200) throw new Error('요청이 많습니다. 최대 10분 후 다시 시도하세요.');
+    cache.put(key, String(count + 1), 600);
+  } finally { lock.releaseLock(); }
+}
+function integer_(x, min, max) {
+  if (!Number.isSafeInteger(x) || x < min || x > max) throw new Error('잘못된 숫자입니다.');
+}
+function reference_(ref) {
+  if (!ref || typeof ref !== 'object') throw new Error('파일 정보가 없습니다.');
+  safe_(ref.key);
+  integer_(ref.size, 0, MAX_NOTE_BYTES);
+  integer_(ref.parts, 1, MAX_PARTS);
+  integer_(ref.crc, 0, 4294967295);
+  if (ref.parts !== Math.max(1, Math.ceil(ref.size / MAX_CHUNK))) throw new Error('파일 조각 수가 맞지 않습니다.');
+}
+function validateRequest_(r) {
+  if (['head', 'commit'].indexOf(r.action) >= 0) safe_(r.id);
+  if (r.action === 'get' || r.action === 'put') { safe_(r.key); part_(r.part); }
+  if (r.action === 'put') {
+    if (typeof r.data !== 'string' || r.data.length > 4 * Math.ceil(MAX_CHUNK / 3) ||
+        r.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(r.data))
+      throw new Error('잘못되었거나 너무 큰 파일 조각입니다.');
+  }
+  if (r.action === 'has') {
+    if (!Array.isArray(r.parts) || r.parts.length > MAX_PARTS) throw new Error('조각 조회는 64개 이하여야 합니다.');
+    r.parts.forEach(function (p) { safe_(p.key); part_(p.part); integer_(p.size, 0, MAX_CHUNK); });
+  }
+  if (r.action === 'commit') {
+    integer_(r.baseRev, 0, Number.MAX_SAFE_INTEGER - 1);
+    const x = r.index;
+    if (!x || typeof x !== 'object' || typeof x.name !== 'string' || x.name.length > 500 ||
+        typeof x.contentHash !== 'string' || x.contentHash.length > 200 ||
+        !Array.isArray(x.assets) || x.assets.length > MAX_ASSETS) throw new Error('노트 정보가 잘못되었습니다.');
+    integer_(x.pages, 0, 10000);
+    integer_(x.schemaVersion, 1, 1000);
+    reference_(x.state);
+    if (x.state.key.indexOf('s-' + r.id + '-') !== 0) throw new Error('다른 노트의 상태 파일은 사용할 수 없습니다.');
+    let total = x.state.size;
+    const seen = {};
+    x.assets.forEach(function (a) {
+      reference_(a); safe_(a.id);
+      if (a.key.indexOf('a-' + a.id + '-') !== 0 || seen[a.id]) throw new Error('자산 정보가 잘못되었습니다.');
+      seen[a.id] = true;
+      if (typeof a.name !== 'string' || a.name.length > 1000 || typeof a.mime !== 'string' || a.mime.length > 200) throw new Error('자산 이름이 잘못되었습니다.');
+      total += a.size;
+    });
+    if (total > MAX_NOTE_BYTES) throw new Error('노트당 동기화 자료는 256 MiB 이하여야 합니다.');
   }
 }

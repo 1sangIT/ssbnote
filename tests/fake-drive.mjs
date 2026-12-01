@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 
 export function createFakeDrive(secret) {
   const files = [];
+  const cache = new Map();
   const iterator = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
   const makeFile = (name, bytes) => ({
     trashed: false,
@@ -23,6 +24,7 @@ export function createFakeDrive(secret) {
   };
   let created = false;
   const globals = {
+    CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, value) => cache.set(key, value) }) },
     DriveApp: { getRootFolder: () => ({ getFoldersByName: () => iterator(created ? [folder] : []), createFolder: () => { created = true; return folder; } }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (text) => ({ setMimeType: () => text }) },
     Utilities: {

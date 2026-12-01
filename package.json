@@ -8,7 +8,7 @@
     "dev": "npm run assets && vite",
     "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "node scripts/serve.mjs 4173",
-    "test": "vitest run",
+    "test": "vitest run .test.ts && node --test tests/drive-security.test.mjs",
     "test:e2e": "node e2e/run.mjs"
   },
   "dependencies": {
