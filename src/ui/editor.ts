@@ -41,9 +41,11 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
 
   const status = h('span', { class: 'save-status', role: 'status' }, readonly ? '읽기 전용' : '저장됨');
   let warned = false;
+  let quiet = false; // E-Ink 연속 필기 중에는 상태 글자를 바꾸지 않는다(실패는 바로 알린다)
   const onSave = (_: SaveState, error?: unknown) => {
     const states = [pageSaver.state, bookSaver.state];
     const state: SaveState = states.includes('failed') ? 'failed' : states.includes('saving') ? 'saving' : 'saved';
+    if (quiet && state !== 'failed') return;
     status.dataset.state = state;
     status.textContent = state === 'saving' ? '저장 중…' : state === 'saved' ? '저장됨' : '저장 실패!';
     if (state === 'failed' && !warned) {
@@ -115,12 +117,13 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   root.replaceChildren(app);
 
   const stage = new Stage(stageEl, {
-    commit: (content) => {
+    commit: (content, defer) => {
       if (readonly) return;
       const p = page();
       history(p).push(contentOf(p));
-      apply(p, content);
+      apply(p, content, defer);
     },
+    settled: () => { quiet = false; onSave(pageSaver.state, pageSaver.lastError); refreshUi(); },
     swipe: (dir) => go(index + (dir === 'next' ? 1 : -1)),
     undo: () => undo(),
     follow: (link) => followLink(link),
@@ -137,12 +140,14 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);
 
-  function apply(p: Page, content: PageContent) {
+  function apply(p: Page, content: PageContent, defer = false) {
+    if (defer) { quiet = true; sidebar.pause(); }
     Object.assign(p, content, { updatedAt: Date.now() });
     pageSaver.mark(p);
     notebook.updatedAt = p.updatedAt;
     bookSaver.mark(notebook);
-    refreshUi();
+    // 미루는 것은 화면 갱신뿐이다. 저장은 펜을 떼는 즉시 한다
+    if (defer) void flush(); else refreshUi();
   }
   function undo(redo = false) {
     if (readonly) return;

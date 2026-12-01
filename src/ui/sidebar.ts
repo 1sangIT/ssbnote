@@ -37,6 +37,8 @@ export class Sidebar {
     for (const t of this.thumbs.values()) URL.revokeObjectURL(t.url);
     this.thumbs.clear();
   }
+  /** 예약된 썸네일 갱신을 멈춘다. 다음 update()에서 다시 예약된다 */
+  pause(): void { clearTimeout(this.pumpTimer); }
   update(pages: Page[], current: number, reveal = false): void {
     this.pages = pages;
     this.current = current;

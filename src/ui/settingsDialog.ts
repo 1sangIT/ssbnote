@@ -21,7 +21,7 @@ export async function settingsDialog(): Promise<void> {
     h('label', { class: 'field' }, '펜 옆 버튼 (S펜·Surface 펜)', penButton),
     h('label', { class: 'check' }, twoTap, '두 손가락으로 톡 치면 실행 취소'),
     h('label', { class: 'check' }, hold, '선을 긋고 끝에서 잠시 멈추면 직선으로'),
-    h('label', { class: 'check' }, eink, 'E-Ink 모드 (흑백 고대비, 그림자·애니메이션 제거)'),
+    h('label', { class: 'check' }, eink, 'E-Ink 모드 (흑백 고대비, 빠른 필기: 펜이 쉬면 화면 정리)'),
     h('p', { class: 'muted' }, '웹 앱의 팜 리젝션은 브라우저가 펜과 터치를 구분해 알려줄 때만 동작합니다. 기기별 동작은 "펜 테스트"에서 확인하세요. 전자종이의 화면 갱신 속도는 웹에서 제어할 수 없습니다.'),
     h('a', { href: '#/lab', onclick: () => document.querySelector<HTMLDialogElement>('dialog')?.remove() }, '펜 테스트 열기'),
   ], [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result;

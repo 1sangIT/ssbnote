@@ -11,7 +11,9 @@ import { saveSettings, settings, type Mode, type Tool } from './settings';
 
 export interface StageCallbacks {
   /** 내용 변경 확정. 호출자는 실행 취소 기록과 저장을 담당한다 */
-  commit: (content: PageContent) => void;
+  commit: (content: PageContent, defer?: boolean) => void;
+  /** 미뤄 둔 화면 정리를 할 때(E-Ink 빠른 필기) */
+  settled?: () => void;
   swipe: (dir: 'next' | 'prev') => void;
   undo?: () => void;
   follow: (link: LinkObject) => void;
@@ -24,7 +26,7 @@ export interface StageCallbacks {
 }
 
 type Op =
-  | { type: 'ink'; stroke: Stroke; real: boolean; straight: boolean; anchor: Pt; hold?: ReturnType<typeof setTimeout> }
+  | { type: 'ink'; stroke: Stroke; real: boolean; straight: boolean; anchor: Pt; fast: boolean; hold?: ReturnType<typeof setTimeout> }
   | { type: 'erase'; strokes: Stroke[]; last: Pt }
   | { type: 'lasso'; path: Pt[] }
   | { type: 'moveInk'; start: Pt; dx: number; dy: number }
@@ -32,6 +34,8 @@ type Op =
   | { type: 'place'; start: Pt };
 
 const HANDLE = 22; // 크기 조절 손잡이 판정 반경(화면 px)
+/** E-Ink: 펜이 이만큼 쉬면 화면을 한 번에 정리한다 */
+export const SETTLE_MS = 1200;
 
 export class Stage {
   mode: Mode = 'pen';
@@ -55,6 +59,10 @@ export class Stage {
   private opPointer = -1;
   private savedView: View | null = null;
   private frame = 0;
+  /** E-Ink: 저장은 끝났지만 아직 필기 층에 옮겨 그리지 않은 획(입력 층에 남아 있다) */
+  private pending: Stroke[] = [];
+  private unsettled = false;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
   private dirty = { bg: false, ink: false, live: false };
   private base: { key: string; canvas: HTMLCanvasElement } | null = null;
   private detail: { key: string; canvas: HTMLCanvasElement; region: Region } | null = null;
@@ -80,6 +88,7 @@ export class Stage {
     this.observer.disconnect();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.pdfTimer);
+    clearTimeout(this.settleTimer);
     this.page = null;
     for (const u of this.urls.values()) void u.then(URL.revokeObjectURL).catch(() => {});
     this.urls.clear();
@@ -124,10 +133,26 @@ export class Stage {
   endInteraction(): void {
     this.finishText();
     if (this.op) this.finishOp();
+    this.settle();
     this.arbiter.reset();
   }
 
+  /** 미뤄 둔 화면 정리를 지금 한다 */
+  settle(): void {
+    clearTimeout(this.settleTimer);
+    if (!this.unsettled) return;
+    this.unsettled = false;
+    this.pending = [];
+    this.invalidate('ink', 'live');
+    this.cb.settled?.();
+  }
+  private armSettle(): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.settle(), SETTLE_MS);
+  }
+
   private commit(patch: Partial<PageContent>): void {
+    this.settle();
     const p = this.page!;
     this.cb.commit({ width: p.width, height: p.height, paper: p.paper, objects: p.objects, strokes: p.strokes, ...patch });
     this.renderObjects();
@@ -189,7 +214,11 @@ export class Stage {
       this.frame = 0;
       if (!this.page || !this.width) return;
       if (this.dirty.bg) this.drawBackground();
-      if (this.dirty.ink) this.drawInk();
+      if (this.dirty.ink) {
+        this.drawInk();
+        // 필기 층에 모두 옮겨졌으므로 입력 층에 남겨 둔 획은 지운다
+        if (this.pending.length) { this.pending = []; this.dirty.live = true; }
+      }
       if (this.dirty.live) this.drawLive();
       this.dirty = { bg: false, ink: false, live: false };
     });
@@ -267,6 +296,7 @@ export class Stage {
     const ctx = this.context(this.live);
     const px = 1 / this.view.scale;
     const op = this.op;
+    for (const s of this.pending) drawStroke(ctx, s);
     if (op?.type === 'ink') drawStroke(ctx, op.stroke, true);
     ctx.strokeStyle = '#1f5fbf';
     ctx.lineWidth = 1.5 * px;
@@ -288,6 +318,24 @@ export class Stage {
       if (!o.locked) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(o.x + o.w, o.y + o.h, 8 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
     }
     ctx.setLineDash([]);
+  }
+
+  /** E-Ink 빠른 필기: 화면을 지우지 않고 from번째 점부터의 새 부분만 바로 덧그린다 */
+  private drawTail(s: Stroke, real: boolean, from: number): void {
+    const ctx = this.live.getContext('2d')!;
+    const { scale, tx, ty } = this.view;
+    ctx.setTransform(scale * this.dpr, 0, 0, scale * this.dpr, tx * this.dpr, ty * this.dpr);
+    ctx.strokeStyle = s.color;
+    ctx.lineCap = 'round';
+    const p = s.points;
+    for (let i = from; i < p.length; i += 3) {
+      const j = Math.max(0, i - 3);
+      ctx.lineWidth = real ? s.size * (0.4 + 1.2 * p[i + 2]) : s.size;
+      ctx.beginPath();
+      ctx.moveTo(p[j], p[j + 1]);
+      ctx.lineTo(i === j ? p[i] + 0.01 : p[i], p[i + 1]);
+      ctx.stroke();
+    }
   }
 
   // ---------- 객체(DOM) ----------
@@ -488,7 +536,12 @@ export class Stage {
     on('pointermove', (e) => {
       if (!this.page) return;
       const i = this.input(e);
-      if (i.type === 'pen' && e.buttons === 0) { this.arbiter.hover(i); return; }
+      if (i.type === 'pen' && e.buttons === 0) {
+        this.arbiter.hover(i);
+        // 펜이 화면 가까이에 있으면 다음 획을 쓰려는 것이므로 정리를 늦춘다
+        if (this.unsettled && !this.op) this.armSettle();
+        return;
+      }
       if (i.type === 'mouse' && e.buttons === 0) return;
       const actions = this.arbiter.move(i);
       this.apply(actions, e, i);
@@ -578,6 +631,7 @@ export class Stage {
     return toPage(this.view, e.clientX - r.left, e.clientY - r.top);
   }
   private startOp(e: PointerEvent, i: PointerInput): void {
+    clearTimeout(this.settleTimer);
     const p = this.pagePoint(e);
     const page = this.page!;
     if (this.mode === 'edit') {
@@ -611,8 +665,10 @@ export class Stage {
         // 필압을 끄면 압력을 0.5로 고정해 균일한 굵기로 그린다(pressure: true = 속도 흉내도 끔)
         const real = e.pointerType === 'pen' && settings.penPressure;
         const uniform = !settings.penPressure;
-        this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
+        this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, fast: settings.eink && !hl && !settings.ruler, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
         this.armHold();
+        const op = this.op as Extract<Op, { type: 'ink' }>;
+        if (op.fast) { this.drawTail(op.stroke, op.real, 0); return; }
       }
     }
     this.invalidate('live');
@@ -653,6 +709,7 @@ export class Stage {
       }
       if (!final && Math.hypot(p.x - op.anchor.x, p.y - op.anchor.y) * this.view.scale > 5) { op.anchor = p; this.armHold(); }
       const pts = op.stroke.points;
+      const drawn = pts.length;
       for (const c of events) {
         const q = this.pagePoint(c);
         const n = pts.length;
@@ -660,6 +717,7 @@ export class Stage {
         // pointerup의 압력은 0이므로 직전 값을 사용
         pts.push(q.x, q.y, op.real ? (final ? pts[n - 1] : c.pressure || pts[n - 1]) : 0.5);
       }
+      if (op.fast) { this.drawTail(op.stroke, op.real, drawn); return; }
     } else if (op.type === 'erase') {
       for (const c of events) this.eraseTo(this.pagePoint(c));
     } else if (op.type === 'lasso') {
@@ -695,7 +753,17 @@ export class Stage {
     this.opPointer = -1;
     if (op.type === 'ink') {
       clearTimeout(op.hold);
-      this.commit({ strokes: [...this.page.strokes, op.stroke] });
+      const strokes = [...this.page.strokes, op.stroke];
+      if (settings.eink) {
+        // 저장은 지금 하고, 화면 정리만 펜이 쉴 때까지 미룬다
+        this.pending.push(op.stroke);
+        this.unsettled = true;
+        const p = this.page;
+        this.cb.commit({ width: p.width, height: p.height, paper: p.paper, objects: p.objects, strokes }, true);
+        this.armSettle();
+        return;
+      }
+      this.commit({ strokes });
     } else if (op.type === 'erase') {
       if (op.strokes !== this.page.strokes) this.commit({ strokes: op.strokes });
     } else if (op.type === 'lasso') {
@@ -718,6 +786,7 @@ export class Stage {
       }
     }
     this.invalidate('ink', 'live');
+    if (this.unsettled) this.armSettle();
   }
   private cancelOp(): void {
     const op = this.op;
@@ -726,5 +795,6 @@ export class Stage {
     if (op?.type === 'ink') clearTimeout(op.hold);
     if (op?.type === 'object') { this.rendered = null; this.renderObjects(); }
     this.invalidate('ink', 'live');
+    if (this.unsettled) this.armSettle();
   }
 }

@@ -751,6 +751,51 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
   } finally { B = A; page = A.page; await other.ctx.close(); await A.ctx.unroute('https://script.google.com/**'); }
 });
 
+await check('E-Ink 빠른 필기: 바로 그리고 바로 저장, 화면 정리는 쉰 뒤에 한 번', async () => {
+  await newNotebook('이잉크 필기');
+  const eink = async (on) => { await more('설정 (펜·손바닥·E-Ink)'); await dialog().getByLabel('E-Ink 모드').setChecked(on); await btn('저장', dialog()).click(); await sleep(200); };
+  await eink(true);
+  const alpha = (layer, p) => page.evaluate(({ layer, x, y }) => {
+    const c = document.querySelectorAll('.stage canvas')[layer]; const r = c.getBoundingClientRect(); const k = c.width / r.width;
+    const d = c.getContext('2d').getImageData(Math.round((x - r.left) * k) - 2, Math.round((y - r.top) * k) - 2, 5, 5).data;
+    return d.some((v, i) => i % 4 === 3 && v > 100);
+  }, { layer, ...p });
+  const stored = () => page.evaluate(() => new Promise((done, fail) => {
+    const open = indexedDB.open('tour-note');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => { const q = open.result.transaction('pages').objectStore('pages').get(window.__tourNote.pages[window.__tourNote.index].id); q.onsuccess = () => { done(q.result?.strokes.length ?? 0); open.result.close(); }; };
+  }));
+  // 긋는 중에 이미 보인다
+  const a = await at(100, 150), b = await at(300, 150), mid = await at(150, 150);
+  await pen('mousePressed', a, { buttons: 1 });
+  assert.equal(await alpha(2, a), true, '첫 점');
+  for (let k = 1; k <= 8; k++) await pen('mouseMoved', { x: a.x + ((b.x - a.x) * k) / 8, y: a.y }, { buttons: 1 });
+  assert.equal(await alpha(2, mid), true, '긋는 중');
+  await pen('mouseReleased', b, { buttons: 0 });
+  await penStroke([await at(100, 220), await at(300, 220)]);
+  // 정리 전: 저장은 끝났고, 선은 입력 층에만 있다
+  await sleep(250);
+  assert.equal(await stored(), 2, '펜을 떼면 바로 저장');
+  assert.equal(await alpha(1, mid), false, '아직 정리 전');
+  assert.equal(await alpha(2, mid), true);
+  // 쉬면 필기 층으로 옮기고 입력 층을 비운다
+  await sleep(1600);
+  assert.equal(await alpha(1, mid), true, '정리 후');
+  assert.equal(await alpha(2, mid), false);
+  // 정리 전에 되돌리기·쪽 이동을 해도 어긋나지 않는다
+  await penStroke([await at(100, 290), await at(300, 290)]);
+  await page.keyboard.press('Control+z');
+  await sleep(200);
+  assert.equal((await state()).strokes.length, 2);
+  assert.equal(await alpha(1, await at(150, 290)), false);
+  assert.equal(await alpha(2, await at(150, 290)), false);
+  await penStroke([await at(100, 290), await at(300, 290)]);
+  await page.reload();
+  await page.locator('.stage').waitFor(); await sleep(600);
+  assert.equal((await state()).strokes.length, 3, '바로 닫아도 남는다');
+  await eink(false);
+});
+
 await check('E-Ink 모드, 전체 화면 진입·종료, 선택 페이지 PDF 출력', async () => {
   await openNotebook('CES 테스트');
   await more('설정 (펜·손바닥·E-Ink)');
