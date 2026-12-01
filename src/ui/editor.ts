@@ -74,6 +74,23 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   const prevBtn = button('‹ 이전', () => go(index - 1));
   const nextBtn = button('다음 ›', () => go(index + 1));
   const searchPanel = h('div', { class: 'search-panel', hidden: true });
+  // 넓게 보기에서만 쓰는 작은 막대. 위·아래 막대를 모두 감추고 꼭 필요한 것만 남긴다
+  const focusTool = button('펜', () => app.classList.toggle('tools-open'), { title: '도구 열기·닫기' });
+  const focusUndo = button('↶', () => undo(), { class: 'icon', 'aria-label': '되돌리기' });
+  const focusPage = button('', () => void gotoDialog(), { class: 'focus-page', title: '페이지 이동' });
+  const focusPrev = button('‹', () => go(index - 1), { class: 'icon', 'aria-label': '앞 쪽' });
+  const focusNext = button('›', () => go(index + 1), { class: 'icon', 'aria-label': '뒤 쪽' });
+  let wide = false;
+  const focusFit = button('폭', () => { wide = !wide; if (wide) stage.fitWidth(); else stage.fit(); focusFit.textContent = wide ? '쪽' : '폭'; }, { class: 'icon', title: '폭 맞춤 / 한 쪽 보기' });
+  const focusFold = button('»', () => foldFocusBar(), { class: 'icon focus-fold', 'aria-label': '막대 접기' });
+  const focusBar = h('div', { class: 'focus-bar', role: 'toolbar', 'aria-label': '넓게 보기' }, focusFold, focusTool, focusUndo, focusPrev, focusPage, focusNext, focusFit,
+    button('✕', () => toggleFullscreen(), { class: 'icon', 'aria-label': '전체 화면 종료' }));
+  function foldFocusBar(folded = !focusBar.classList.contains('folded')) {
+    focusBar.classList.toggle('folded', folded);
+    if (folded) app.classList.remove('tools-open');
+    focusFold.textContent = folded ? '«' : '»';
+    focusFold.setAttribute('aria-label', folded ? '막대 펴기' : '막대 접기');
+  }
   const app = h('div', { class: 'editor' },
     h('header', { class: 'topbar' },
       h('a', { href: '#/', class: 'button' }, '← 노트북'),
@@ -86,13 +103,15 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     readonly ? h('div', { class: 'banner' }, '이 노트북은 다른 탭에서 열려 있어 읽기 전용입니다. 다른 탭을 닫고 새로고침하세요.') : null,
     h('div', { class: 'workspace' }, sideEl,
       h('main', { class: 'main' }, toolbar,
-        h('div', { class: 'stage-wrap' }, stageEl, selbar, searchPanel, button('전체 화면 종료', () => toggleFullscreen(), { class: 'exit-focus' })),
+        h('div', { class: 'stage-wrap' }, stageEl, selbar, searchPanel, focusBar),
         h('footer', { class: 'pager' }, prevBtn, pageLabel, nextBtn, h('span', { class: 'spacer-x' }),
           button('−', () => stage.zoomBy(0.8), { class: 'icon', 'aria-label': '축소' }), zoomLabel,
           button('+', () => stage.zoomBy(1.25), { class: 'icon', 'aria-label': '확대' }),
           button('폭 맞춤', () => stage.fitWidth())))));
   // 버튼을 눌러도 텍스트 입력의 포커스를 빼앗지 않는다(눌린 버튼이 다시 그려져 클릭이 사라지는 것 방지)
   app.addEventListener('mousedown', (e) => { if ((e.target as Element).closest('button')) e.preventDefault(); });
+  // 넓게 보기에서 종이에 손이나 펜이 닿으면 펼쳐 둔 도구를 닫는다
+  stageEl.addEventListener('pointerdown', () => app.classList.remove('tools-open'), true);
   root.replaceChildren(app);
 
   const stage = new Stage(stageEl, {
@@ -138,6 +157,9 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   function refreshUi(reveal = false) {
     const p = page();
     pageLabel.textContent = `${index + 1} / ${pages.length}`;
+    focusPage.textContent = `${index + 1}/${pages.length}`;
+    focusPrev.disabled = index === 0;
+    focusNext.disabled = index === pages.length - 1;
     prevBtn.disabled = index === 0;
     nextBtn.disabled = index === pages.length - 1;
     markBtn.textContent = p.bookmarked ? '★' : '☆';
@@ -201,6 +223,9 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       items.push(h('span', { class: 'group' }, b('↶', () => undo(), undefined, { 'aria-label': '실행 취소', disabled: !x?.canUndo }), b('↷', () => undo(true), undefined, { 'aria-label': '다시 실행', disabled: !x?.canRedo })));
     }
     toolbar.replaceChildren(...items.filter((x): x is HTMLElement => !!x));
+    const names: Partial<Record<Tool, string>> = { pen: '펜', hl: '형광펜', eraser: '지우개', lasso: '올가미', select: '선택', text: '텍스트' };
+    focusTool.textContent = `${mode === 'read' ? '읽기' : (names[tool] ?? '도구')} ▾`;
+    focusUndo.disabled = mode === 'read' || !histories.get(page().id)?.canUndo;
   }
   function renderSelbar() {
     const buttons: HTMLElement[] = [];
@@ -508,6 +533,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   function toggleFullscreen() {
     const on = !app.classList.contains('focus');
     app.classList.toggle('focus', on);
+    app.classList.remove('tools-open');
     if (on) { void document.documentElement.requestFullscreen?.().catch(() => {}); }
     else if (document.fullscreenElement) void document.exitFullscreen();
   }

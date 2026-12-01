@@ -761,8 +761,22 @@ await check('E-Ink 모드, 전체 화면 진입·종료, 선택 페이지 PDF �
   await dialog().getByLabel('E-Ink 모드').uncheck(); await btn('저장', dialog()).click();
   await btn('전체 화면').click();
   assert.equal(await page.locator('.topbar').isVisible(), false);
+  for (const hidden of ['.topbar', '.toolbar', '.pager']) assert.equal(await page.locator(hidden).isVisible(), false, hidden);
+  await page.screenshot({ path: `${OUT}/shot-focus.png` });
+  // 도구를 펼쳐 지우개를 고르고, 종이를 건드리면 닫힌다
+  await page.locator('.focus-bar button[title="도구 열기·닫기"]').click();
+  await btn('지우개', page.locator('.toolbar')).click();
+  await page.screenshot({ path: `${OUT}/shot-focus-tools.png` });
+  assert.match(await page.locator('.focus-bar button[title="도구 열기·닫기"]').textContent(), /지우개/);
+  const box = await page.locator('.stage').boundingBox();
+  await page.mouse.click(box.x + 20, box.y + box.height - 20);
+  assert.equal(await page.locator('.toolbar').isVisible(), false);
+  await btn('막대 접기').click();
+  assert.equal(await page.locator('.focus-bar button[title="페이지 이동"]').isVisible(), false);
+  await page.screenshot({ path: `${OUT}/shot-focus-folded.png` });
+  await btn('막대 펴기').click();
   await btn('전체 화면 종료').click();
-  assert.equal(await page.locator('.topbar').isVisible(), true);
+  for (const shown of ['.topbar', '.toolbar', '.pager']) assert.equal(await page.locator(shown).isVisible(), true, shown);
   const path = await download(async () => { await more('PDF 내보내기'); await dialog().locator('input').fill('1, 3'); await btn('선택 페이지', dialog()).click(); });
   assert.equal((await PDFDocument.load(readFileSync(path))).getPageCount(), 2);
 });

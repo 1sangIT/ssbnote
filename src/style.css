@@ -64,7 +64,7 @@ button.icon { min-width: 36px; padding: 6px; }
 .toc-row.current { background: var(--accent-soft); color: var(--accent); }
 .toc-section { font-size: 13px; font-weight: 700; padding-block: 8px 2px; }
 
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .group { display: inline-flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .swatch { width: 36px; min-width: 36px; padding: 0; }
@@ -92,7 +92,7 @@ button.icon { min-width: 36px; padding: 6px; }
 .search-panel input { flex: 1; min-width: 0; }
 .search-results { flex: 1; overflow: auto; }
 .hit { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; white-space: normal; border-width: 0 0 1px; border-radius: 0; font-size: 13px; }
-.editor.focus .topbar, .editor.focus .sidebar { display: none; }
+.editor.focus .topbar, .editor.focus .sidebar, .editor.focus .toolbar, .editor.focus .pager { display: none; }
 
 input[type='text'], input[type='url'], input[type='search'], input[type='number'], select { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; min-height: 38px; background: #fff; max-width: 100%; }
 .modal { border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); color: var(--text); }
@@ -128,7 +128,10 @@ progress { width: 100%; }
 .eink button[aria-pressed='true'] { background: #000; color: #fff; }
 .eink .swatch[aria-pressed='true'] { background: #fff; box-shadow: none; border-width: 3px; }
 .eink button.primary, .eink .button.primary { background: #000; color: #fff; }
-.exit-focus { display: none; position: absolute; top: max(6px, env(safe-area-inset-top)); right: 6px; z-index: 3; opacity: .75; font-size: 12px; }
-.editor.focus .exit-focus { display: inline-flex; }
+.focus-bar { display: none; position: absolute; top: max(6px, env(safe-area-inset-top)); right: 6px; z-index: 3; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; opacity: .85; }
+.editor.focus .focus-bar { display: flex; }
+.focus-bar button { border-color: transparent; min-height: 34px; min-width: 34px; padding: 3px 6px; font-size: 13px; }
+.focus-bar.folded > :not(.focus-fold) { display: none; }
+.editor.focus.tools-open .toolbar { display: flex; position: absolute; top: calc(max(6px, env(safe-area-inset-top)) + 48px); right: 6px; z-index: 5; max-width: calc(100% - 12px); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 3px 12px #0003; }
 .sync-row { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 input[type='password'] { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; min-height: 38px; background: #fff; }
