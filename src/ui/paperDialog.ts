@@ -3,7 +3,7 @@ import { COLOR_NAMES, TEMPLATE_NAMES } from '../render/paper';
 import { renderPage } from '../render/page';
 import { h, modal, select } from './dom';
 
-const SIZES: [PaperSize, string][] = [['a4', 'A4'], ['a5', 'A5']];
+const SIZES: [PaperSize, string][] = [['a4', 'A4'], ['a5', 'A5'], ['move', '리마커블 Move (9:16)']];
 const ORIENT: [Orientation, string][] = [['portrait', '세로'], ['landscape', '가로']];
 const entries = <T extends string>(o: Record<T, string>) => Object.entries(o) as [T, string][];
 
@@ -24,7 +24,7 @@ export function presetOf(page: Page, fallback: PaperPreset): PaperPreset {
   const long = Math.max(page.width, page.height);
   return {
     ...page.paper,
-    size: Math.abs(long - 595.28) < 1 ? 'a5' : Math.abs(long - 841.89) < 1 ? 'a4' : fallback.size,
+    size: Math.abs(long - 595.28) < 1 ? 'a5' : Math.abs(long - 841.89) < 1 ? 'a4' : Math.abs(long - 746.67) < 1 ? 'move' : fallback.size,
     orientation: page.width > page.height ? 'landscape' : 'portrait',
   };
 }

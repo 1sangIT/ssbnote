@@ -2,7 +2,7 @@ export const SCHEMA_VERSION = 1;
 
 export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot' | 'legal';
 export type PaperColor = 'white' | 'ivory' | 'yellow';
-export type PaperSize = 'a4' | 'a5';
+export type PaperSize = 'a4' | 'a5' | 'move';
 export type Orientation = 'portrait' | 'landscape';
 
 export interface Paper { template: PaperTemplate; color: PaperColor }
@@ -72,7 +72,7 @@ export function uid(): string {
 }
 
 export function paperDimensions(size: PaperSize, orientation: Orientation): { width: number; height: number } {
-  const [w, h] = size === 'a4' ? [595.28, 841.89] : [419.53, 595.28];
+  const [w, h] = size === 'a4' ? [595.28, 841.89] : size === 'move' ? [420, 746.67] : [419.53, 595.28];
   return orientation === 'portrait' ? { width: w, height: h } : { width: h, height: w };
 }
 
