@@ -1,0 +1,565 @@
+import { atomicWrite, copyPagesTo, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
+import { History } from '../core/history';
+import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
+import { Saver, type SaveState } from '../core/saver';
+import { searchPages } from '../core/search';
+import { parseRange, safeUrl } from '../core/util';
+import { renderPage } from '../render/page';
+import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
+import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
+import { backupFlow, exportPdfFlow, importPdfFlow, pickFile, prepareImage } from './files';
+import { paperDialog, presetFields } from './paperDialog';
+import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, settings, type Mode, type Tool } from './settings';
+import { settingsDialog } from './settingsDialog';
+import { Sidebar } from './sidebar';
+import { Stage } from './stage';
+
+export async function openEditor(root: HTMLElement, notebookId: string): Promise<{ close: () => Promise<void> }> {
+  const loaded = await getNotebook(notebookId);
+  if (!loaded || loaded.deletedAt) { location.hash = '#/'; return { close: async () => {} }; }
+  const notebook: Notebook = loaded;
+
+  // 같은 노트북을 두 탭에서 편집해 덮어쓰는 것을 방지
+  let release = () => {};
+  let readonly = false;
+  if (navigator.locks) {
+    readonly = !(await new Promise<boolean>((got) => {
+      void navigator.locks.request(`tour-note:${notebook.id}`, { ifAvailable: true }, (lock) => {
+        got(!!lock);
+        return lock ? new Promise<void>((done) => (release = done)) : undefined;
+      });
+    }));
+  }
+
+  const pages = await getPages(notebook);
+  if (!pages.length) pages.push(newPage(notebook.id, notebook.defaultPaper));
+  const order = () => pages.map((p) => p.id);
+  let index = Math.max(0, pages.findIndex((p) => p.id === notebook.lastPageId));
+  const histories = new Map<string, History>();
+  const history = (p: Page) => { let x = histories.get(p.id); if (!x) histories.set(p.id, (x = new History())); return x; };
+  const page = () => pages[index];
+
+  const status = h('span', { class: 'save-status', role: 'status' }, readonly ? '읽기 전용' : '저장됨');
+  let warned = false;
+  const onSave = (_: SaveState, error?: unknown) => {
+    const states = [pageSaver.state, bookSaver.state];
+    const state: SaveState = states.includes('failed') ? 'failed' : states.includes('saving') ? 'saving' : 'saved';
+    status.dataset.state = state;
+    status.textContent = state === 'saving' ? '저장 중…' : state === 'saved' ? '저장됨' : '저장 실패!';
+    if (state === 'failed' && !warned) {
+      warned = true;
+      const quota = (error as DOMException)?.name === 'QuotaExceededError';
+      modal('저장에 실패했습니다', h('p', {}, `${quota ? '저장 공간이 부족합니다. ' : ''}변경 내용이 아직 저장되지 않았습니다. 이 화면을 닫지 마세요. 자동으로 다시 시도합니다. 공간을 확보하거나 "더보기 → PDF 내보내기"로 내용을 보존하세요.`));
+    }
+    if (state === 'saved') warned = false;
+  };
+  const pageSaver: Saver<Page> = new Saver<Page>(putPage, onSave);
+  const bookSaver: Saver<Notebook> = new Saver<Notebook>(putNotebook, onSave);
+  const touchBook = () => { notebook.pageOrder = order(); if (!readonly) bookSaver.mark(notebook); };
+  const flush = async () => {
+    const ok = await pageSaver.flush();
+    const ok2 = await bookSaver.flush();
+    return ok && ok2;
+  };
+
+  // ---------- 화면 ----------
+  const title = button(notebook.name, () => showPageProps(), { class: 'nb-title', title: '페이지 속성' });
+  const markBtn = button('☆', () => toggleBookmark(), { class: 'icon', 'aria-label': '북마크' });
+  const sideEl = h('aside', { class: 'sidebar' });
+  const stageEl = h('div', {});
+  const toolbar = h('div', { class: 'toolbar', role: 'toolbar' });
+  const selbar = h('div', { class: 'selbar', hidden: true });
+  const pageLabel = button('', () => void gotoDialog(), { class: 'page-label' });
+  const zoomLabel = button('100%', () => stage.fit(), { title: '화면에 맞춤' });
+  const prevBtn = button('‹ 이전', () => go(index - 1));
+  const nextBtn = button('다음 ›', () => go(index + 1));
+  const searchPanel = h('div', { class: 'search-panel', hidden: true });
+  const app = h('div', { class: 'editor' },
+    h('header', { class: 'topbar' },
+      h('a', { href: '#/', class: 'button' }, '← 노트북'),
+      button('☰', () => toggleSidebar(), { class: 'icon', 'aria-label': '인덱스 접기/펼치기' }),
+      title, status,
+      button('🔍', () => toggleSearch(), { class: 'icon', 'aria-label': '검색' }),
+      markBtn,
+      button('⛶', () => toggleFullscreen(), { class: 'icon', 'aria-label': '전체 화면' }),
+      button('더보기', () => moreMenu())),
+    readonly ? h('div', { class: 'banner' }, '이 노트북은 다른 탭에서 열려 있어 읽기 전용입니다. 다른 탭을 닫고 새로고침하세요.') : null,
+    h('div', { class: 'workspace' }, sideEl,
+      h('main', { class: 'main' }, toolbar,
+        h('div', { class: 'stage-wrap' }, stageEl, selbar, searchPanel, button('전체 화면 종료', () => toggleFullscreen(), { class: 'exit-focus' })),
+        h('footer', { class: 'pager' }, prevBtn, pageLabel, nextBtn, h('span', { class: 'spacer-x' }),
+          button('−', () => stage.zoomBy(0.8), { class: 'icon', 'aria-label': '축소' }), zoomLabel,
+          button('+', () => stage.zoomBy(1.25), { class: 'icon', 'aria-label': '확대' }),
+          button('폭 맞춤', () => stage.fitWidth())))));
+  // 버튼을 눌러도 텍스트 입력의 포커스를 빼앗지 않는다(눌린 버튼이 다시 그려져 클릭이 사라지는 것 방지)
+  app.addEventListener('mousedown', (e) => { if ((e.target as Element).closest('button')) e.preventDefault(); });
+  root.replaceChildren(app);
+
+  const stage = new Stage(stageEl, {
+    commit: (content) => {
+      if (readonly) return;
+      const p = page();
+      history(p).push(contentOf(p));
+      apply(p, content);
+    },
+    swipe: (dir) => go(index + (dir === 'next' ? 1 : -1)),
+    undo: () => undo(),
+    follow: (link) => followLink(link),
+    selection: () => { renderToolbar(); renderSelbar(); },
+    notify: (m) => toast(m),
+    zoomed: (z) => (zoomLabel.textContent = `${z}%`),
+    draft: (objects) => { if (!readonly) pageSaver.mark({ ...page(), objects, updatedAt: Date.now() }); },
+  });
+  stage.readonly = readonly;
+  const sidebar = new Sidebar(sideEl, {
+    open: (i) => { go(i); if (matchMedia('(max-width: 800px)').matches) toggleSidebar(false); },
+    move: (from, to) => movePage(from, to),
+    add: () => void addPageDialog(),
+    pageMenu: (i) => pageMenu(i),
+  }, () => readonly);
+
+  function apply(p: Page, content: PageContent) {
+    Object.assign(p, content, { updatedAt: Date.now() });
+    pageSaver.mark(p);
+    notebook.updatedAt = p.updatedAt;
+    bookSaver.mark(notebook);
+    refreshUi();
+  }
+  function undo(redo = false) {
+    if (readonly) return;
+    stage.endInteraction();
+    const p = page();
+    const next = redo ? history(p).redo(contentOf(p)) : history(p).undo(contentOf(p));
+    if (!next) return;
+    apply(p, next);
+    stage.refresh();
+  }
+
+  function refreshUi(reveal = false) {
+    const p = page();
+    pageLabel.textContent = `${index + 1} / ${pages.length}`;
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === pages.length - 1;
+    markBtn.textContent = p.bookmarked ? '★' : '☆';
+    markBtn.setAttribute('aria-pressed', String(p.bookmarked));
+    title.textContent = notebook.name + (p.title ? ` · ${p.title}` : '');
+    sidebar.update(pages, index, reveal);
+    renderToolbar();
+  }
+  function go(i: number) {
+    if (i < 0 || i >= pages.length) return;
+    stage.endInteraction();
+    index = i;
+    stage.setPage(page());
+    notebook.lastPageId = page().id;
+    notebook.openedAt = Date.now();
+    touchBook();
+    refreshUi(true);
+  }
+  const goId = (id: string) => { const i = pages.findIndex((p) => p.id === id); if (i >= 0) go(i); else toast('연결된 페이지를 찾을 수 없습니다.'); };
+
+  // ---------- 도구 모음 ----------
+  let mode: Mode = readonly ? 'read' : 'pen';
+  let tool: Tool = 'pen';
+  function setTool(m: Mode, t: Tool = m === 'edit' ? 'select' : m === 'pen' ? (['pen', 'hl', 'eraser', 'lasso'].includes(tool) ? tool : 'pen') : tool) {
+    if (readonly) m = 'read';
+    mode = m; tool = t;
+    stage.setTool(m, t);
+    renderToolbar();
+  }
+  function renderToolbar() {
+    const b = (label: string, onclick: () => void, pressed?: boolean, attrs: Record<string, unknown> = {}) =>
+      button(label, onclick, { 'aria-pressed': pressed === undefined ? undefined : String(pressed), ...attrs });
+    const swatches = (colors: [string, string][], current: string, set: (c: string) => void) =>
+      h('span', { class: 'group' }, ...colors.map(([c, name]) => b('', () => { set(c); renderToolbar(); }, c === current, { class: 'swatch', style: `--c:${c}`, 'aria-label': name, title: name })));
+    const sizes = (list: number[], current: number, set: (n: number) => void) =>
+      h('span', { class: 'group' }, ...list.map((n, i) => b('', () => { set(n); renderToolbar(); }, n === current, { class: `size s${i}`, 'aria-label': ['가늘게', '보통', '굵게'][i] })));
+    const items: (HTMLElement | null)[] = [
+      h('span', { class: 'group modes' }, b('읽기', () => setTool('read'), mode === 'read'), b('필기', () => setTool('pen'), mode === 'pen', { disabled: readonly }), b('편집', () => setTool('edit'), mode === 'edit', { disabled: readonly })),
+    ];
+    if (mode === 'pen') {
+      items.push(h('span', { class: 'group' },
+        ...([['pen', '펜'], ['hl', '형광펜'], ['eraser', '지우개'], ['lasso', '올가미']] as [Tool, string][]).map(([t, l]) => b(l, () => setTool('pen', t), tool === t))));
+      if (tool === 'pen') items.push(swatches(PEN_COLORS, settings.penColor, (c) => saveSettings({ penColor: c })), sizes(PEN_SIZES, settings.penSize, (n) => saveSettings({ penSize: n })));
+      if (tool === 'hl') items.push(swatches(HL_COLORS, settings.hlColor, (c) => saveSettings({ hlColor: c })), sizes(HL_SIZES, settings.hlSize, (n) => saveSettings({ hlSize: n })));
+      if (tool === 'pen' || tool === 'hl') items.push(b('직선', () => { saveSettings({ ruler: !settings.ruler }); renderToolbar(); }, settings.ruler));
+      if (tool === 'eraser') items.push(
+        h('span', { class: 'group' }, b('획 전체', () => { saveSettings({ eraserMode: 'stroke' }); renderToolbar(); }, settings.eraserMode === 'stroke'), b('부분', () => { saveSettings({ eraserMode: 'partial' }); renderToolbar(); }, settings.eraserMode === 'partial')),
+        sizes(ERASER_SIZES, settings.eraserSize, (n) => saveSettings({ eraserSize: n })));
+      items.push(b('펜 전용', () => { saveSettings({ penOnly: !settings.penOnly }); renderToolbar(); }, !!settings.penOnly, { class: 'pen-only', title: '켜면 손가락은 필기하지 않고 이동·확대만 합니다' }));
+    } else if (mode === 'edit') {
+      items.push(h('span', { class: 'group' },
+        b('선택', () => setTool('edit', 'select'), tool === 'select'),
+        b('T 텍스트', () => setTool('edit', 'text'), tool === 'text'),
+        b('이미지', () => void insertImage()),
+        b('카메라', () => void insertImage('environment')),
+        b('붙여넣기', () => void pasteClipboard()),
+        b('링크', () => void linkDialog())));
+    }
+    if (mode !== 'read') {
+      const x = histories.get(page().id);
+      items.push(h('span', { class: 'group' }, b('↶', () => undo(), undefined, { 'aria-label': '실행 취소', disabled: !x?.canUndo }), b('↷', () => undo(true), undefined, { 'aria-label': '다시 실행', disabled: !x?.canRedo })));
+    }
+    toolbar.replaceChildren(...items.filter((x): x is HTMLElement => !!x));
+  }
+  function renderSelbar() {
+    const buttons: HTMLElement[] = [];
+    const o = stage.mode === 'edit' ? stage.currentObject() : undefined;
+    if (stage.selectedStrokes.size) {
+      buttons.push(h('span', {}, `필기 ${stage.selectedStrokes.size}개`), ...PEN_COLORS.map(([c, n]) => button('', () => stage.recolorSelection(c), { class: 'swatch', style: `--c:${c}`, 'aria-label': `${n}으로 변경` })),
+        button('복제', () => stage.duplicateSelection()), button('삭제', () => stage.deleteSelection(), { class: 'danger' }));
+    } else if (o) {
+      if (o.type === 'text') buttons.push(button('글 편집', () => stage.editText(o)),
+        button('A−', () => stage.updateSelected({ fontSize: Math.max(6, o.fontSize - 2) } as Partial<TextObject>)),
+        button('A+', () => stage.updateSelected({ fontSize: Math.min(96, o.fontSize + 2) } as Partial<TextObject>)),
+        ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<TextObject>), { class: 'swatch', style: `--c:${c}`, 'aria-label': n })));
+      if (o.type === 'link') buttons.push(button('열기', () => followLink(o)), button('링크 수정', () => void linkDialog(o)));
+      buttons.push(button(o.locked ? '잠금 해제' : '잠금', () => stage.updateSelected({ locked: !o.locked })),
+        button('복제', () => stage.duplicateSelection()), button('맨 앞', () => stage.reorderSelected(true)), button('맨 뒤', () => stage.reorderSelected(false)),
+        button('삭제', () => stage.deleteSelection(), { class: 'danger', disabled: o.locked }));
+    }
+    selbar.replaceChildren(...buttons);
+    selbar.hidden = !buttons.length || readonly;
+  }
+
+  // ---------- 객체 삽입 ----------
+  /** at: 끌어다 놓은 위치(페이지 좌표). 없으면 가운데 */
+  async function placeImage(file: Blob, name: string, at?: { x: number; y: number }) {
+    if (readonly) return;
+    await run(async () => {
+      const target = page();
+      const { asset, width, height } = await prepareImage(file, name);
+      await putAsset(asset);
+      if (page() !== target) { toast('페이지가 바뀌어 이미지 삽입을 취소했습니다.'); return; }
+      const k = Math.min((target.width * 0.6) / width, (target.height * 0.6) / height);
+      setTool('edit', 'select');
+      const [w, ht] = [width * k, height * k];
+      const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
+      stage.addObject({ id: uid(), type: 'image', assetId: asset.id, x: at ? clamp(at.x - w / 2, target.width - w) : (target.width - w) / 2, y: at ? clamp(at.y - ht / 2, target.height - ht) : (target.height - ht) / 2, w, h: ht });
+    }, '이미지를 넣지 못했습니다');
+  }
+  async function insertImage(capture?: string) {
+    const f = await pickFile('image/*', capture);
+    if (f) await placeImage(f, f.name);
+  }
+  function placeText(text: string) {
+    if (readonly || !text.trim()) return;
+    const p = page();
+    setTool('edit', 'select');
+    const o: TextObject = { id: uid(), type: 'text', x: p.width * 0.1, y: p.height * 0.1, w: p.width * 0.8, h: 20, text, fontSize: Math.round(p.width / 40), color: PEN_COLORS[0][0] };
+    o.h = layoutText(o).height;
+    stage.addObject(o);
+  }
+  // 파일 끌어다 놓기. 페이지 밖에 놓아도 브라우저가 파일을 열어 앱을 벗어나지 않게 막는다
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  app.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer!.dropEffect = !readonly && stageEl.contains(e.target as Node) ? 'copy' : 'none'; } });
+  app.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (readonly || !stageEl.contains(e.target as Node)) return;
+    const files = [...e.dataTransfer!.files].filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return toast('이미지 파일만 놓을 수 있습니다. PDF는 "더보기 → PDF 가져오기"를 사용하세요.');
+    const at = stage.clientToPage(e.clientX, e.clientY);
+    void (async () => { for (const [i, f] of files.entries()) await placeImage(f, f.name, { x: at.x + i * 16, y: at.y + i * 16 }); })();
+  });
+  async function pasteClipboard() {
+    if (!navigator.clipboard?.read) return toast('이 브라우저에서는 Ctrl+V(길게 눌러 붙여넣기)를 사용하거나 이미지 버튼을 이용하세요.');
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const img = item.types.find((t) => t.startsWith('image/'));
+        if (img) return placeImage(await item.getType(img), '붙여넣은 이미지');
+        if (item.types.includes('text/plain')) return placeText(await (await item.getType('text/plain')).text());
+      }
+      toast('클립보드에 붙여넣을 이미지나 글이 없습니다.');
+    } catch { toast('클립보드를 읽을 수 없습니다. 브라우저 권한을 확인하세요.'); }
+  }
+  async function linkDialog(existing?: LinkObject) {
+    if (readonly) return;
+    const p = page();
+    const label = h('input', { type: 'text', value: existing?.label ?? '' });
+    const url = h('input', { type: 'url', value: existing?.url ?? '', placeholder: 'https://…' });
+    const target = select([['', '(페이지 링크 아님)'], ...pages.map((x, i): [string, string] => [x.id, `${i + 1}. ${x.title}`])], existing?.pageId ?? '');
+    const ok = await modal('링크', [h('label', { class: 'field' }, '표시할 이름', label), h('label', { class: 'field' }, '노트북 안의 페이지', target), h('label', { class: 'field' }, '또는 웹 주소', url)],
+      [{ label: '취소', value: '' }, { label: '확인', value: 'ok', primary: true }]).result;
+    if (!ok || page() !== p) return;
+    const href = target.value ? undefined : safeUrl(url.value);
+    if (!target.value && !href) return toast('연결할 페이지를 고르거나 올바른 http/https 주소를 입력하세요.');
+    const name = label.value.trim() || (target.value ? target.selectedOptions[0].textContent! : href!);
+    const patch = { label: name, pageId: target.value || undefined, url: href };
+    setTool('edit', 'select');
+    if (existing) { stage.selectedObject = existing.id; stage.updateSelected(patch as Partial<PageObject>); }
+    else stage.addObject({ id: uid(), type: 'link', x: p.width * 0.1, y: p.height * 0.1, w: Math.min(p.width * 0.8, 220), h: 18 * LINE_HEIGHT + TEXT_PAD * 2, ...patch });
+  }
+  function followLink(l: LinkObject) {
+    if (l.pageId) goId(l.pageId);
+    else { const u = l.url && safeUrl(l.url); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }
+  }
+
+  // ---------- 페이지 관리 ----------
+  /** 구조 변경은 저장 후 하나의 트랜잭션으로 기록. 실패하면 화면 상태를 되돌린다 */
+  async function structural(change: () => { put?: Page[]; remove?: string[]; at: number }) {
+    if (readonly) return;
+    await run(async () => {
+      stage.endInteraction();
+      if (!(await flush())) throw new Error('저장되지 않은 변경이 있어 페이지 작업을 중단했습니다.');
+      const before = [...pages];
+      const result = change();
+      notebook.pageOrder = order();
+      notebook.updatedAt = Date.now();
+      const at = Math.max(0, Math.min(pages.length - 1, result.at));
+      notebook.lastPageId = pages[at].id;
+      try {
+        await atomicWrite([...(result.put ?? []).map((p) => ({ store: 'pages' as const, put: p })), ...(result.remove ?? []).map((k) => ({ store: 'pages' as const, delete: k })), { store: 'notebooks', put: notebook }]);
+      } catch (e) { pages.splice(0, pages.length, ...before); notebook.pageOrder = order(); throw e; }
+      go(at);
+    }, '페이지 작업에 실패했습니다');
+  }
+  const insertPage = (p: Page, after = index) => structural(() => { pages.splice(after + 1, 0, p); return { put: [p], at: after + 1 }; });
+  async function addPageDialog() {
+    if (readonly) return;
+    const fields = presetFields(notebook.defaultPaper);
+    const ok = await modal('새 페이지', fields.nodes, [{ label: '취소', value: '' }, { label: '추가', value: 'ok', primary: true }]).result;
+    if (ok) { const p = newPage(notebook.id, fields.value); p.section = page().section; await insertPage(p); }
+  }
+  const duplicatePage = (i: number) => { const c = clonePage(pages[i], notebook.id); c.title = `${c.title} 복사본`.trim(); return insertPage(c, i); };
+  function movePage(from: number, to: number) {
+    const currentId = page().id;
+    void structural(() => { const [p] = pages.splice(from, 1); pages.splice(to, 0, p); return { at: pages.findIndex((x) => x.id === currentId) }; });
+  }
+  async function deletePage(i: number) {
+    if (readonly) return;
+    if (pages.length === 1) return toast('마지막 남은 페이지는 삭제할 수 없습니다.');
+    const p = pages[i];
+    if (!(await confirmDialog('페이지 삭제', `${i + 1}쪽 "${p.title || '제목 없음'}"을(를) 삭제합니다. "더보기 → 삭제한 페이지"에서 복구할 수 있습니다.`, '삭제', true))) return;
+    await structural(() => {
+      const at = pages.indexOf(p);
+      pages.splice(at, 1);
+      p.deletedAt = Date.now();
+      return { put: [p], at: index > at ? index - 1 : index };
+    });
+    toast('페이지를 삭제했습니다.', { label: '되돌리기', run: () => void restorePage(p, i) });
+  }
+  const restorePage = (p: Page, at: number) => structural(() => {
+    if (pages.some((x) => x.id === p.id)) return { at: index };
+    delete p.deletedAt;
+    const i = Math.min(at, pages.length);
+    pages.splice(i, 0, p);
+    return { put: [p], at: i };
+  });
+  async function trashDialog() {
+    const deleted = await getDeletedPages(notebook.id);
+    const list = h('div', { class: 'menu-list' });
+    const m = modal('삭제한 페이지', list);
+    if (!deleted.length) list.append(h('p', { class: 'muted' }, '삭제한 페이지가 없습니다.'));
+    for (const p of deleted) list.append(h('div', { class: 'row between' }, h('span', {}, `${p.title || '제목 없음'} · ${new Date(p.deletedAt!).toLocaleString('ko-KR')}`), h('span', { class: 'row' },
+      button('복구', () => { m.close(); void restorePage(p, pages.length); }),
+      button('영구 삭제', () => void (async () => {
+        if (readonly || !(await confirmDialog('영구 삭제', '이 페이지는 복구할 수 없게 됩니다.', '영구 삭제', true))) return;
+        m.close();
+        await run(async () => { await purgePage(p); histories.delete(p.id); });
+      })(), { class: 'danger' }))));
+  }
+  async function copyToNotebook(i: number) {
+    const others = (await listNotebooks()).filter((n) => n.id !== notebook.id);
+    if (!others.length) return toast('복사할 다른 노트북이 없습니다. 먼저 노트북을 만드세요.');
+    const target = select(others.map((n): [string, string] => [n.id, n.name]), others[0].id);
+    const ok = await modal('다른 노트북으로 복사', h('label', { class: 'field' }, '대상 노트북', target), [{ label: '취소', value: '' }, { label: '복사', value: 'ok', primary: true }]).result;
+    if (!ok) return;
+    await run(async () => {
+      stage.endInteraction();
+      await flush();
+      const lockName = `tour-note:${target.value}`;
+      const copy = async () => { await copyPagesTo([pages[i]], target.value); toast('복사했습니다.'); };
+      if (!navigator.locks) return copy();
+      await navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
+        if (!lock) throw new Error('대상 노트북이 다른 탭에서 열려 있습니다. 닫고 다시 시도하세요.');
+        await copy();
+      });
+    });
+  }
+  function pageMenu(i: number) {
+    menu(`${i + 1}쪽`, [
+      { label: '페이지 속성 (제목·목차)', run: () => showPageProps(i) },
+      { label: '복제', run: () => void duplicatePage(i) },
+      i > 0 && { label: '위로 이동', run: () => movePage(i, i - 1) },
+      i < pages.length - 1 && { label: '아래로 이동', run: () => movePage(i, i + 1) },
+      { label: '다른 노트북으로 복사', run: () => void copyToNotebook(i) },
+      { label: '이 페이지 PDF 내보내기', run: () => void exportPages([i]) },
+      { label: '삭제', run: () => void deletePage(i), danger: true },
+    ]);
+  }
+  async function showPageProps(i = index) {
+    if (readonly) return;
+    const p = pages[i];
+    const name = h('input', { type: 'text', value: p.title });
+    const sections = [...new Set(pages.map((x) => x.section).filter(Boolean))];
+    const section = h('input', { type: 'text', value: p.section, list: 'sections', placeholder: '예: 1홀/A전자' });
+    const end = h('input', { type: 'number', min: i + 1, max: pages.length, value: String(i + 1) });
+    const ok = await modal('페이지 속성', [h('label', { class: 'field' }, '제목', name), h('label', { class: 'field' }, '목차 위치 ( / 로 하위 단계)', section),
+      h('datalist', { id: 'sections' }, ...sections.map((s) => h('option', { value: s }))), h('label', { class: 'field' }, '이 목차 위치를 몇 쪽까지 적용', end)],
+      [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result;
+    if (!ok) return;
+    const last = Math.max(i, Math.min(pages.length - 1, Number(end.value) - 1 || i));
+    p.title = name.value.trim();
+    for (const target of pages.slice(i, last + 1)) {
+      if (target !== p && target.section === section.value.trim()) continue;
+      target.section = section.value.trim();
+      if (target !== p) { target.updatedAt = Date.now(); pageSaver.mark(target); }
+    }
+    p.updatedAt = Date.now();
+    pageSaver.mark(p);
+    notebook.updatedAt = p.updatedAt;
+    touchBook();
+    refreshUi();
+  }
+  function toggleBookmark() {
+    if (readonly) return;
+    const p = page();
+    p.bookmarked = !p.bookmarked;
+    p.updatedAt = Date.now();
+    pageSaver.mark(p);
+    notebook.updatedAt = p.updatedAt;
+    touchBook();
+    refreshUi();
+  }
+  async function gotoDialog() {
+    const n = await promptDialog('페이지 이동', `페이지 번호 (1~${pages.length})`, String(index + 1));
+    if (n) go(Math.max(1, Math.min(pages.length, Number(n) || index + 1)) - 1);
+  }
+  async function changePaper() {
+    if (readonly) return;
+    const p = page();
+    if (p.pdf) return toast('PDF 페이지는 원본이 배경이므로 종이를 바꿀 수 없습니다. 새 페이지를 추가해 사용하세요.');
+    stage.endInteraction();
+    const result = await paperDialog(p, notebook.defaultPaper);
+    if (!result || page() !== p) return;
+    history(p).push(contentOf(p));
+    apply(p, result.content);
+    stage.refresh();
+    if (result.asDefault) { notebook.defaultPaper = result.preset; touchBook(); }
+  }
+  async function defaultPaperDialog() {
+    const fields = presetFields(notebook.defaultPaper);
+    if (await modal('노트북 기본 종이', fields.nodes, [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result) { notebook.defaultPaper = fields.value; touchBook(); }
+  }
+
+  // ---------- 출력·가져오기 ----------
+  async function exportPages(indices: number[]) {
+    stage.endInteraction();
+    await run(() => exportPdfFlow(indices.map((i) => pages[i]), indices.length === 1 ? `${notebook.name}-${indices[0] + 1}쪽` : notebook.name), 'PDF를 만들지 못했습니다');
+  }
+  async function exportDialog() {
+    const range = h('input', { type: 'text', placeholder: '예: 1-5, 9, 30', value: String(index + 1) });
+    const marks = pages.flatMap((p, i) => (p.bookmarked ? [i] : []));
+    const choice = await modal('PDF 내보내기', [h('label', { class: 'field' }, '선택 페이지', range)], [
+      { label: '취소', value: '' }, { label: `전체 ${pages.length}쪽`, value: 'all' }, { label: '현재 페이지', value: 'one' },
+      ...(marks.length ? [{ label: `북마크 ${marks.length}쪽`, value: 'marks' }] : []), { label: '선택 페이지', value: 'range', primary: true }]).result;
+    if (!choice) return;
+    await run(async () => exportPages(choice === 'all' ? pages.map((_, i) => i) : choice === 'one' ? [index] : choice === 'marks' ? marks : parseRange(range.value, pages.length)));
+  }
+  async function importHere() {
+    if (readonly) return;
+    await run(async () => {
+      stage.endInteraction();
+      if (!(await flush())) throw new Error('저장되지 않은 변경이 있습니다.');
+      const result = await importPdfFlow(notebook.id, page().id);
+      if (!result) return;
+      Object.assign(notebook, result.notebook);
+      pages.splice(0, pages.length, ...(await getPages(notebook)));
+      go(Math.max(0, pages.findIndex((p) => p.id === result.firstPageId)));
+    }, 'PDF를 가져오지 못했습니다');
+  }
+  function moreMenu() {
+    stage.endInteraction();
+    menu('더보기', [
+      !readonly && { label: '페이지 추가', run: () => void addPageDialog() },
+      !readonly && { label: '종이 변경', run: () => void changePaper() },
+      { label: '현재 페이지 관리 (속성·복제·복사·삭제)', run: () => pageMenu(index) },
+      !readonly && { label: '삭제한 페이지', run: () => void trashDialog() },
+      !readonly && { label: '노트북 기본 종이', run: () => void defaultPaperDialog() },
+      !readonly && { label: 'PDF 가져오기 (현재 페이지 뒤에)', run: () => void importHere() },
+      { label: 'PDF 내보내기', run: () => void exportDialog() },
+      { label: '이 노트북 백업', run: () => void run(async () => { stage.endInteraction(); if (!(await flush())) throw new Error('저장되지 않은 변경이 있습니다.'); await backupFlow([notebook.id], notebook.name); const n = await getNotebook(notebook.id); notebook.lastBackupAt = n?.lastBackupAt; }, '백업에 실패했습니다') },
+      { label: '설정 (펜·손바닥·E-Ink)', run: () => void settingsDialog().then(() => { stage.invalidate('bg', 'ink', 'live'); renderToolbar(); }) },
+    ]);
+  }
+
+  // ---------- 검색 ----------
+  const query = h('input', { type: 'search', placeholder: '제목·본문·목차·PDF 텍스트 검색', 'aria-label': '검색어' });
+  const results = h('div', { class: 'search-results' });
+  let searchTimer: ReturnType<typeof setTimeout>;
+  const doSearch = () => {
+    const hits = searchPages(pages, query.value);
+    results.replaceChildren(h('p', { class: 'muted' }, query.value.trim() ? `${hits.length}쪽 일치 (손글씨는 검색되지 않습니다)` : '검색어를 입력하세요.'),
+      ...hits.map((x) => button('', () => { go(x.index); if (matchMedia('(max-width: 800px)').matches) toggleSearch(false); }, { class: 'hit' })));
+    results.querySelectorAll('.hit').forEach((el, i) => el.append(h('b', {}, `${hits[i].index + 1}쪽 · ${hits[i].field}`), h('span', {}, hits[i].snippet)));
+  };
+  query.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 150); });
+  searchPanel.append(h('div', { class: 'row' }, query, button('닫기', () => toggleSearch(false))), results);
+  function toggleSearch(open = searchPanel.hidden) {
+    searchPanel.hidden = !open;
+    if (open) { stage.endInteraction(); query.focus(); doSearch(); }
+  }
+
+  // ---------- 레이아웃·단축키 ----------
+  let sideOpen = settings.sidebar ?? window.innerWidth >= 900; // 8인치급 화면은 접힌 상태로 시작
+  const applySidebar = () => { app.classList.toggle('side-closed', !sideOpen); if (sideOpen) requestAnimationFrame(() => sidebar.reveal()); };
+  function toggleSidebar(open = !sideOpen) { sideOpen = open; saveSettings({ sidebar: open }); applySidebar(); }
+  function toggleFullscreen() {
+    const on = !app.classList.contains('focus');
+    app.classList.toggle('focus', on);
+    if (on) { void document.documentElement.requestFullscreen?.().catch(() => {}); }
+    else if (document.fullscreenElement) void document.exitFullscreen();
+  }
+  const abort = new AbortController();
+  const signal = abort.signal;
+  const typing = (e: Event) => (e.target as HTMLElement).closest?.('input, textarea, select, dialog');
+  document.addEventListener('keydown', (e) => {
+    if (typing(e) || document.querySelector('dialog[open]')) return;
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); undo(e.shiftKey); }
+    else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); undo(true); }
+    else if ((e.ctrlKey || e.metaKey) && k === 'f') { e.preventDefault(); toggleSearch(true); }
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') go(index + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(index - 1);
+    else if (e.key === 'Delete' || e.key === 'Backspace') stage.deleteSelection();
+    else if (e.key === 'Escape') toggleSearch(false);
+  }, { signal });
+  document.addEventListener('paste', (e) => {
+    if (typing(e) || document.querySelector('dialog[open]') || readonly) return;
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    const text = e.clipboardData?.getData('text/plain');
+    if (file) { e.preventDefault(); void placeImage(file, file.name); }
+    else if (text) { e.preventDefault(); placeText(text); }
+  }, { signal });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) app.classList.remove('focus'); }, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flush(); }, { signal });
+  window.addEventListener('pagehide', () => { stage.endInteraction(); void flush(); }, { signal });
+  window.addEventListener('beforeunload', (e) => {
+    stage.endInteraction();
+    if (pageSaver.pending || bookSaver.pending) { void flush(); e.preventDefault(); }
+  }, { signal });
+  window.addEventListener('tour-note:flush', ((e: CustomEvent<Promise<boolean>[]>) => { stage.endInteraction(); e.detail.push(flush()); }) as EventListener, { signal });
+
+  applySidebar();
+  setTool(mode);
+  go(index);
+
+  // 테스트와 진단에서 사용
+  Object.assign(window, { __tourNote: { stage, pages, get index() { return index; }, flush, renderPage } });
+
+  return {
+    close: async () => {
+      stage.endInteraction();
+      while (!(await flush())) {
+        if (!(await confirmDialog('저장 실패', '변경 내용을 저장하지 못했습니다. 다시 시도할까요? 취소하면 저장되지 않은 변경을 버립니다.', '다시 시도'))) break;
+      }
+      abort.abort();
+      stage.destroy();
+      sidebar.destroy();
+      document.querySelectorAll('dialog').forEach((d) => d.remove());
+      if (document.fullscreenElement) void document.exitFullscreen();
+      release();
+    },
+  };
+}

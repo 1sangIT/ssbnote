@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/pdfjs/
+public/fonts/
+test-output/
+# 개인 자료는 저장소에 넣지 않는다
+*.pdf
+*.tournote
+*.ssbnote
+.env*

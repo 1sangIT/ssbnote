@@ -1,0 +1,172 @@
+import type { Page } from '../core/model';
+import { canvasBlob, renderPage } from '../render/page';
+import { button, h } from './dom';
+
+export interface SidebarCallbacks {
+  open: (index: number) => void;
+  move: (from: number, to: number) => void;
+  add: () => void;
+  pageMenu: (index: number) => void;
+}
+const ITEM = 156;
+type Tab = 'thumbs' | 'toc' | 'marks';
+
+/** 썸네일(가상 목록·지연 생성) / 목차 / 북마크 */
+export class Sidebar {
+  private tab: Tab = 'thumbs';
+  private list = h('div', { class: 'side-list' });
+  private tabs = h('div', { class: 'side-tabs', role: 'tablist' });
+  private pages: Page[] = [];
+  private current = 0;
+  private thumbs = new Map<string, { stamp: number; url: string }>();
+  private wanted: Page[] = [];
+  private rendering = false;
+  private pumpTimer: ReturnType<typeof setTimeout> | undefined;
+  private alive = true;
+  private visible = new Map<string, HTMLImageElement>();
+  private drag: { from: number; to: number } | null = null;
+  private marker = h('div', { class: 'drop-marker' });
+
+  constructor(host: HTMLElement, private cb: SidebarCallbacks, private readonly: () => boolean) {
+    host.replaceChildren(this.tabs, button('+ 페이지', cb.add, { class: 'add-page' }), this.list);
+    this.list.addEventListener('scroll', () => { if (this.tab === 'thumbs') this.renderThumbs(); }, { passive: true });
+  }
+  destroy(): void {
+    this.alive = false;
+    clearTimeout(this.pumpTimer);
+    for (const t of this.thumbs.values()) URL.revokeObjectURL(t.url);
+    this.thumbs.clear();
+  }
+  update(pages: Page[], current: number, reveal = false): void {
+    this.pages = pages;
+    this.current = current;
+    this.render();
+    if (reveal) this.reveal();
+  }
+  reveal(): void {
+    if (this.tab === 'thumbs') {
+      const top = this.current * ITEM;
+      if (top < this.list.scrollTop || top + ITEM > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = top - this.list.clientHeight / 2 + ITEM / 2;
+      this.renderThumbs();
+    } else this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
+  }
+  private render(): void {
+    this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '목차'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
+      button(label, () => { this.tab = id; this.list.scrollTop = 0; this.render(); this.reveal(); }, { role: 'tab', 'aria-selected': String(this.tab === id) })));
+    if (this.tab === 'thumbs') return this.renderThumbs();
+    this.visible.clear();
+    const rows: HTMLElement[] = [];
+    const row = (p: Page, i: number, depth: number) => button(`${i + 1}. ${p.title || '제목 없음'}`, () => this.cb.open(i), { class: `toc-row${i === this.current ? ' current' : ''}`, style: `padding-left:${8 + depth * 14}px` });
+    if (this.tab === 'marks') {
+      this.pages.forEach((p, i) => { if (p.bookmarked) rows.push(row(p, i, 0)); });
+      if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '북마크한 페이지가 없습니다. 상단의 ☆ 버튼으로 추가하세요.'));
+    } else {
+      let path: string[] = [];
+      this.pages.forEach((p, i) => {
+        const parts = p.section.split('/').map((s) => s.trim()).filter(Boolean);
+        let same = 0;
+        while (same < parts.length && parts[same] === path[same]) same++;
+        for (let d = same; d < parts.length; d++) rows.push(h('div', { class: 'toc-section', style: `padding-left:${8 + d * 14}px` }, parts[d]));
+        path = parts;
+        rows.push(row(p, i, parts.length));
+      });
+    }
+    this.list.replaceChildren(...rows);
+  }
+  private renderThumbs(): void {
+    if (this.drag || !this.list.clientHeight) return; // 접혀 있으면 만들지 않는다
+    const height = this.list.clientHeight;
+    const first = Math.max(0, Math.floor(this.list.scrollTop / ITEM) - 2);
+    const last = Math.min(this.pages.length, Math.ceil((this.list.scrollTop + height) / ITEM) + 2);
+    const spacer = h('div', { class: 'spacer', style: `height:${this.pages.length * ITEM}px` });
+    this.visible.clear();
+    this.wanted = [];
+    for (let i = first; i < last; i++) {
+      const p = this.pages[i];
+      const img = h('img', { alt: '', draggable: 'false' });
+      const cached = this.thumbs.get(p.id);
+      if (cached) img.src = cached.url;
+      if (cached?.stamp !== p.updatedAt) this.wanted.push(p);
+      this.visible.set(p.id, img);
+      const handle = h('span', { class: 'handle', title: '끌어서 순서 변경', 'aria-label': '순서 변경 손잡이' }, '≡');
+      const item = h('div', { class: `thumb${i === this.current ? ' current' : ''}`, style: `top:${i * ITEM}px`, 'data-index': i },
+        h('button', { type: 'button', class: 'thumb-open', onclick: () => this.cb.open(i), 'aria-label': `${i + 1}쪽 ${p.title}` }, h('span', { class: 'thumb-box' }, img)),
+        h('div', { class: 'thumb-meta' },
+          h('span', { class: 'thumb-title' }, `${i + 1}${p.bookmarked ? ' ★' : ''} ${p.title}`),
+          button('⋯', () => this.cb.pageMenu(i), { class: 'icon', 'aria-label': `${i + 1}쪽 메뉴` }), handle));
+      handle.addEventListener('pointerdown', (e) => this.startDrag(e, i, handle));
+      spacer.append(item);
+    }
+    spacer.append(this.marker);
+    this.marker.hidden = true;
+    const top = this.list.scrollTop;
+    this.list.replaceChildren(spacer);
+    this.list.scrollTop = top;
+    // 필기 중 지연을 막기 위해, 이미 있는 썸네일의 갱신은 입력이 멈춘 뒤에 한다
+    clearTimeout(this.pumpTimer);
+    const missing = this.wanted.some((p) => !this.thumbs.has(p.id));
+    this.pumpTimer = setTimeout(() => void this.pump(), missing ? 30 : 1500);
+  }
+  private startDrag(e: PointerEvent, from: number, handle: HTMLElement): void {
+    if (this.readonly()) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    this.drag = { from, to: from };
+    let y = e.clientY;
+    const update = () => {
+      if (!this.drag) return;
+      const r = this.list.getBoundingClientRect();
+      if (y < r.top + 40) this.list.scrollTop -= 12;
+      else if (y > r.bottom - 40) this.list.scrollTop += 12;
+      this.drag.to = Math.max(0, Math.min(this.pages.length, Math.round((y - r.top + this.list.scrollTop) / ITEM)));
+      this.marker.hidden = false;
+      this.marker.style.top = `${this.drag.to * ITEM - 2}px`;
+    };
+    const timer = setInterval(update, 40);
+    const end = (ev: PointerEvent) => {
+      clearInterval(timer);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      const d = this.drag;
+      this.drag = null;
+      this.marker.hidden = true;
+      const to = d && d.to > d.from ? d.to - 1 : d?.to;
+      if (ev.type === 'pointerup' && d && to !== undefined && to !== d.from) this.cb.move(d.from, to);
+      else this.renderThumbs();
+    };
+    const move = (ev: PointerEvent) => { y = ev.clientY; update(); };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  }
+  /** 보이는 썸네일만 하나씩 생성하고 최근 80개만 보관 */
+  private async pump(): Promise<void> {
+    if (this.rendering) return;
+    this.rendering = true;
+    try {
+      let p: Page | undefined;
+      while (this.alive && (p = this.wanted.shift())) {
+        if (!this.visible.has(p.id)) continue;
+        const stamp = p.updatedAt;
+        try {
+          const canvas = await renderPage(p, Math.min(200 / p.width, 220 / p.height));
+          const url = URL.createObjectURL(await canvasBlob(canvas));
+          canvas.width = canvas.height = 0;
+          if (!this.alive) { URL.revokeObjectURL(url); break; }
+          const old = this.thumbs.get(p.id);
+          this.thumbs.delete(p.id);
+          this.thumbs.set(p.id, { stamp, url });
+          const img = this.visible.get(p.id);
+          if (img) img.src = url;
+          if (old) URL.revokeObjectURL(old.url);
+          while (this.thumbs.size > 80) {
+            const [id, t] = this.thumbs.entries().next().value!;
+            URL.revokeObjectURL(t.url);
+            this.thumbs.delete(id);
+          }
+        } catch (e) { console.warn('썸네일 생성 실패', e); }
+      }
+    } finally { this.rendering = false; }
+  }
+}

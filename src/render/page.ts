@@ -1,0 +1,57 @@
+import { getAsset } from '../core/db';
+import type { Page, PageObject, TextObject } from '../core/model';
+import { renderPdfRegion } from '../pdf/pdfjs';
+import { drawStrokes } from './ink';
+import { drawPaper } from './paper';
+import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutText } from './text';
+
+export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): void {
+  ctx.save();
+  ctx.font = `${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
+  ctx.fillStyle = o.color;
+  ctx.textBaseline = 'alphabetic';
+  layoutText(o).lines.forEach((line, n) => {
+    ctx.fillText(line, o.x + TEXT_PAD, o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16));
+  });
+  ctx.restore();
+}
+
+async function drawObject(ctx: CanvasRenderingContext2D, o: PageObject) {
+  if (o.type === 'text') drawTextObject(ctx, o);
+  else if (o.type === 'image') {
+    const a = await getAsset(o.assetId);
+    if (!a) return;
+    const bmp = await createImageBitmap(a.blob);
+    ctx.drawImage(bmp, o.x, o.y, o.w, o.h);
+    bmp.close();
+  } else {
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = '#1f5fbf';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(o.x, o.y, o.w, o.h);
+    ctx.font = `${Math.min(14, o.h * 0.5)}px ${FONT_FAMILY}, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(o.label, o.x + 6, o.y + o.h / 2, o.w - 12);
+    ctx.restore();
+  }
+}
+
+/** 썸네일·미리보기·출력 대체용 페이지 전체 렌더링 */
+export async function renderPage(page: Page, scale: number, lane: 'main' | 'thumb' = 'thumb'): Promise<HTMLCanvasElement> {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(page.width * scale));
+  canvas.height = Math.max(1, Math.round(page.height * scale));
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+  drawPaper(ctx, page.paper, page.width, page.height);
+  if (page.pdf) {
+    const bg = await renderPdfRegion(page.pdf.assetId, page.pdf.pageIndex, scale, { x: 0, y: 0, w: page.width, h: page.height }, undefined, lane);
+    if (bg) { ctx.drawImage(bg, 0, 0, page.width, page.height); bg.width = bg.height = 0; }
+  }
+  for (const o of page.objects) await drawObject(ctx, o);
+  drawStrokes(ctx, page.strokes);
+  return canvas;
+}
+
+export const canvasBlob = (c: HTMLCanvasElement, type = 'image/png', quality?: number) =>
+  new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('이미지 변환 실패 (메모리 부족 가능)'))), type, quality));

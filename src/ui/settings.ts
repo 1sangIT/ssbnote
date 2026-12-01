@@ -1,0 +1,49 @@
+import { DEFAULT_ARBITER } from '../input/arbiter';
+
+export type Tool = 'pen' | 'hl' | 'eraser' | 'lasso' | 'select' | 'text';
+export type Mode = 'read' | 'pen' | 'edit';
+
+export interface Settings {
+  /** null: 사용자가 아직 고르지 않음 → 펜이 감지되면 자동으로 켠다 */
+  penOnly: boolean | null;
+  palmSize: number;
+  penColor: string;
+  penSize: number;
+  hlColor: string;
+  hlSize: number;
+  eraserMode: 'stroke' | 'partial';
+  eraserSize: number;
+  eink: boolean;
+  /** 펜 옆 버튼을 누른 채 그을 때 */
+  penButton: 'eraser' | 'none';
+  twoFingerUndo: boolean;
+  holdStraight: boolean;
+  /** 펜·형광펜을 항상 직선으로 */
+  ruler: boolean;
+  /** null: 화면 폭에 따라 자동 */
+  sidebar: boolean | null;
+}
+
+export const PEN_COLORS: [string, string][] = [['#111111', '검정'], ['#d92d20', '빨강'], ['#1d4ed8', '파랑']];
+export const HL_COLORS: [string, string][] = [['#ffd60a', '노랑'], ['#4ade80', '초록'], ['#f472b6', '분홍']];
+export const PEN_SIZES = [1.6, 2.8, 5];
+export const HL_SIZES = [10, 16, 24];
+export const ERASER_SIZES = [6, 12, 24];
+
+const KEY = 'tour-note-settings';
+const defaults: Settings = {
+  penOnly: null, palmSize: DEFAULT_ARBITER.palmSize, penColor: PEN_COLORS[0][0], penSize: PEN_SIZES[1],
+  hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, sidebar: null,
+  penButton: 'eraser', twoFingerUndo: true, holdStraight: true, ruler: false,
+};
+
+function load(): Settings {
+  try { return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; }
+  catch { return { ...defaults }; }
+}
+export const settings = load();
+export function saveSettings(patch: Partial<Settings>): void {
+  Object.assign(settings, patch);
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* 설정 저장 실패는 치명적이지 않음 */ }
+  document.documentElement.classList.toggle('eink', settings.eink);
+}
