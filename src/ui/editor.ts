@@ -66,6 +66,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
 
   // ---------- 화면 ----------
   const title = button(notebook.name, () => showPageProps(), { class: 'nb-title', title: '페이지 속성' });
+  const tagBtn = button('🏷 태그', () => void showPageProps(), { class: 'tag-btn', title: '이 페이지의 태그(제목·목차 위치) 붙이기' });
   const markBtn = button('☆', () => toggleBookmark(), { class: 'icon', 'aria-label': '북마크' });
   const sideEl = h('aside', { class: 'sidebar' });
   const stageEl = h('div', {});
@@ -99,7 +100,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       button('☰', () => toggleSidebar(), { class: 'icon', 'aria-label': '인덱스 접기/펼치기' }),
       title, status,
       button('🔍', () => toggleSearch(), { class: 'icon', 'aria-label': '검색' }),
-      markBtn,
+      tagBtn, markBtn,
       button('⛶', () => toggleFullscreen(), { class: 'icon', 'aria-label': '전체 화면' }),
       button('더보기', () => moreMenu())),
     readonly ? h('div', { class: 'banner' }, '이 노트북은 다른 탭에서 열려 있어 읽기 전용입니다. 다른 탭을 닫고 새로고침하세요.') : null,
@@ -124,7 +125,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       apply(p, content, defer);
     },
     settled: () => { quiet = false; onSave(pageSaver.state, pageSaver.lastError); refreshUi(); },
-    swipe: (dir) => go(index + (dir === 'next' ? 1 : -1)),
+    swipe: (dir) => { if (dir === 'next' && index === pages.length - 1) void newPageAfterLast(); else go(index + (dir === 'next' ? 1 : -1)); },
     undo: () => undo(),
     follow: (link) => followLink(link),
     selection: () => { renderToolbar(); renderSelbar(); },
@@ -168,6 +169,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     prevBtn.disabled = index === 0;
     nextBtn.disabled = index === pages.length - 1;
     markBtn.textContent = p.bookmarked ? '★' : '☆';
+    tagBtn.textContent = `🏷 ${p.section ? p.section.split('/').pop() : '태그'}`;
+    tagBtn.classList.toggle('has-tag', !!p.section);
     markBtn.setAttribute('aria-pressed', String(p.bookmarked));
     title.textContent = notebook.name + (p.title ? ` · ${p.title}` : '');
     sidebar.update(pages, index, reveal);
@@ -351,6 +354,27 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     const ok = await modal('새 페이지', fields.nodes, [{ label: '취소', value: '' }, { label: '추가', value: 'ok', primary: true }]).result;
     if (ok) { const p = newPage(notebook.id, fields.value); p.section = page().section; await insertPage(p); }
   }
+  /** 마지막 쪽에서 옆으로 밀면 새 쪽을 만든다. 빈 쪽 뒤에는 만들지 않아 실수로 쪽이 쌓이지 않게 한다 */
+  let creating = false;
+  async function newPageAfterLast() {
+    if (readonly || mode === 'read' || creating) return;
+    const cur = page();
+    if (!cur.pdf && !cur.strokes.length && !cur.objects.length) return toast('마지막 쪽이 비어 있습니다. 내용을 쓴 뒤 밀면 새 쪽이 만들어집니다.');
+    creating = true;
+    try {
+      const np = newPage(notebook.id, notebook.defaultPaper);
+      if (!cur.pdf) Object.assign(np, { width: cur.width, height: cur.height, paper: { ...cur.paper } });
+      np.section = cur.section;
+      await insertPage(np);
+      toast('새 쪽을 만들었습니다.', { label: '되돌리기', run: () => void structural(() => {
+        const at = pages.indexOf(np);
+        if (at < 1) return { at: index };
+        pages.splice(at, 1);
+        np.deletedAt = Date.now();
+        return { put: [np], at: at - 1 };
+      }) });
+    } finally { creating = false; }
+  }
   const duplicatePage = (i: number) => { const c = clonePage(pages[i], notebook.id); c.title = `${c.title} 복사본`.trim(); return insertPage(c, i); };
   function movePage(from: number, to: number) {
     const currentId = page().id;
@@ -425,7 +449,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     const sections = [...new Set(pages.map((x) => x.section).filter(Boolean))];
     const section = h('input', { type: 'text', value: p.section, list: 'sections', placeholder: '예: 1홀/A전자' });
     const end = h('input', { type: 'number', min: i + 1, max: pages.length, value: String(i + 1) });
-    const ok = await modal('페이지 속성', [h('label', { class: 'field' }, '제목', name), h('label', { class: 'field' }, '목차 위치 ( / 로 하위 단계)', section),
+    const ok = await modal('페이지 속성', [h('label', { class: 'field' }, '제목', name), h('label', { class: 'field' }, '태그 = 목차 위치 ( / 로 하위 단계)', section),
       h('datalist', { id: 'sections' }, ...sections.map((s) => h('option', { value: s }))), h('label', { class: 'field' }, '이 목차 위치를 몇 쪽까지 적용', end)],
       [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result;
     if (!ok) return;

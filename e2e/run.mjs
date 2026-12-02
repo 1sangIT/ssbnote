@@ -751,6 +751,26 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
   } finally { B = A; page = A.page; await other.ctx.close(); await A.ctx.unroute('https://script.google.com/**'); }
 });
 
+await check('태그 버튼과 마지막 쪽에서 밀어 새 쪽 만들기(빈 쪽에는 만들지 않음)', async () => {
+  await newNotebook('새 쪽 밀기');
+  await settle();
+  const c = await at(300, 500);
+  const count = async () => (await state()).count;
+  await swipe({ x: c.x + 120, y: c.y }, { x: c.x - 120, y: c.y });
+  assert.equal(await count(), 1, '빈 쪽에서는 만들지 않음');
+  await penStroke([await at(100, 100), await at(300, 120)]);
+  await settle();
+  await swipe({ x: c.x + 120, y: c.y }, { x: c.x - 120, y: c.y });
+  await page.waitForFunction(() => window.__tourNote.pages.length === 2);
+  assert.equal((await state()).index, 1);
+  await btn('되돌리기').click();
+  await page.waitForFunction(() => window.__tourNote.pages.length === 1);
+  await btn('🏷 태그').click();
+  await dialog().locator('input[type=text]').nth(1).fill('1홀/A전자');
+  await btn('저장', dialog()).click();
+  assert.equal(await page.locator('.tag-btn').textContent(), '🏷 A전자');
+});
+
 await check('E-Ink 빠른 필기: 바로 그리고 바로 저장, 화면 정리는 쉰 뒤에 한 번', async () => {
   await newNotebook('이잉크 필기');
   const eink = async (on) => { await more('설정 (펜·손바닥·E-Ink)'); await dialog().getByLabel('E-Ink 모드').setChecked(on); await btn('저장', dialog()).click(); await sleep(200); };

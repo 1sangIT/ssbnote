@@ -37,6 +37,8 @@ button.icon { min-width: 36px; padding: 6px; }
 .editor { display: flex; flex-direction: column; height: 100%; height: 100dvh; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .editor input, .editor textarea { -webkit-user-select: text; user-select: text; }
 .nb-title { flex: 1; border: 0; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; display: block; text-align: left; min-width: 40px; }
+.tag-btn { max-width: 130px; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 1.6; }
+.tag-btn.has-tag { border-color: var(--accent); color: var(--accent); }
 .save-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .save-status[data-state='failed'] { color: #fff; background: var(--danger); padding: 3px 7px; border-radius: 4px; }
 .banner { background: #fff4ce; padding: 6px 10px; font-size: 13px; }
