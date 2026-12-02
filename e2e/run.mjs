@@ -488,9 +488,32 @@ await check('페이지 속성·복제·드래그 순서 변경·삭제와 복구
   await btn('확인', dialog()).click();
   const entry = page.locator('.toc-row', { hasText: '일정정리' });
   assert.equal((await entry.locator('.toc-num').textContent()).trim(), String((await state()).index + 1));
-  await btn('+ 개요 추가').click();
-  await btn('개요에서 빼기', dialog()).click();
+  // 이미 올린 개요는 ✎ 로 이름을 고친다
+  await page.getByRole('button', { name: '일정정리 이름 고치기' }).click();
+  await dialog().locator('input[type=text]').fill('일정 요약');
+  await btn('확인', dialog()).click();
+  await page.locator('.toc-row', { hasText: '일정 요약' }).waitFor();
   assert.equal(await page.locator('.toc-row', { hasText: '일정정리' }).count(), 0);
+  // 묶음 제목(태그)도 이름을 고칠 수 있다
+  await page.getByRole('button', { name: '1홀 이름 고치기' }).click();
+  await dialog().locator('input').fill('2홀');
+  await btn('확인', dialog()).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.toc-section .toc-title')].some((e) => e.textContent === '2홀'));
+  await page.getByRole('button', { name: '2홀 이름 고치기' }).click();
+  await dialog().locator('input').fill('1홀');
+  await btn('확인', dialog()).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.toc-section .toc-title')].some((e) => e.textContent === '1홀'));
+  // 들여쓰기: 한 단계 하위로 내리면 왼쪽 여백이 16px 늘고, 고침 창에도 유지된다
+  const pad = () => page.locator('.toc-row', { hasText: '일정 요약' }).evaluate((e) => parseFloat(e.style.paddingLeft));
+  const before = await pad();
+  await page.getByRole('button', { name: '일정 요약 이름 고치기' }).click();
+  await dialog().locator('select').selectOption('1');
+  await btn('확인', dialog()).click();
+  await page.waitForFunction((b) => [...document.querySelectorAll('.toc-row')].some((e) => e.textContent.includes('일정 요약') && parseFloat(e.style.paddingLeft) === b + 16), before);
+  await page.getByRole('button', { name: '일정 요약 이름 고치기' }).click();
+  assert.equal(await dialog().locator('select').inputValue(), '1');
+  await btn('개요에서 빼기', dialog()).click();
+  assert.equal(await page.locator('.toc-row', { hasText: '일정 요약' }).count(), 0);
   await page.locator('.side-tabs').getByRole('tab', { name: '썸네일' }).click();
 });
 

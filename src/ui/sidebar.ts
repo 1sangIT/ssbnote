@@ -8,6 +8,10 @@ export interface SidebarCallbacks {
   move: (from: number, to: number) => void;
   add: () => void;
   addOutline: () => void;
+  /** 개요의 쪽 이름을 고친다 */
+  editOutline: (index: number) => void;
+  /** 묶음 제목(태그) 이름을 고친다. 전체 경로를 넘긴다 */
+  renameSection: (path: string) => void;
   pageMenu: (index: number) => void;
 }
 const ITEM = 156;
@@ -64,10 +68,11 @@ export class Sidebar {
     if (this.tab === 'thumbs') return this.renderThumbs();
     this.visible.clear();
     const rows: HTMLElement[] = [];
-    const row = (title: string, i: number, depth: number, header = false) => {
+    const row = (title: string, i: number, depth: number, header = false, edit?: () => void) => {
       const b = button('', () => this.cb.open(i), { class: `toc-row${header ? ' toc-section' : ''}${i === this.current ? ' current' : ''}`, style: `padding-left:${10 + depth * 16}px` });
       b.append(h('span', { class: 'toc-title' }, title), h('span', { class: 'toc-num' }, String(i + 1)));
-      return b;
+      if (!edit || this.readonly()) return b;
+      return h('div', { class: 'toc-item' }, b, button('✎', edit, { class: 'toc-edit', title: '이름 고치기', 'aria-label': `${title} 이름 고치기` }));
     };
     if (this.tab === 'marks') {
       this.pages.forEach((p, i) => { if (p.bookmarked) rows.push(row(p.title || `${i + 1}쪽`, i, 0)); });
@@ -81,12 +86,12 @@ export class Sidebar {
         let same = 0;
         while (same < parts.length && parts[same] === path[same]) same++;
         for (let d = same; d < parts.length; d++) {
-          if (!(last && last.depth === d && last.title === parts[d])) rows.push(row(parts[d], i, d, true));
+          if (!(last && last.depth === d && last.title === parts[d])) { const sectionPath = parts.slice(0, d + 1).join('/'); rows.push(row(parts[d], i, d, true, () => this.cb.renameSection(sectionPath))); }
           last = { title: parts[d], depth: d };
         }
         path = parts;
         const t = outlineTitle(p);
-        if (t) { rows.push(row(t, i, parts.length)); last = { title: t, depth: parts.length }; }
+        if (t) { const depth = parts.length + Math.max(0, Math.min(3, p.level ?? 0)); rows.push(row(t, i, depth, false, () => this.cb.editOutline(i))); last = { title: t, depth }; }
       });
       const legacy = this.pages.filter((p) => looksAutoTitled(p)).length;
       // 옛 버전은 모든 PDF 쪽에 제목을 붙였다. 목차 제목이 우연히 첫 줄과 같은 경우는 안내하지 않도록 대부분일 때만 알린다

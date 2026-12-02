@@ -53,7 +53,7 @@ export function hashText(s: string): string {
   return run(1) + run(2);
 }
 export const pageHash = (p: Page) => hashText(canonical({
-  title: p.title, section: p.section, bookmarked: p.bookmarked, width: p.width, height: p.height,
+  title: p.title, section: p.section, bookmarked: p.bookmarked, level: p.level || undefined, width: p.width, height: p.height,
   paper: p.paper, pdf: p.pdf, objects: p.objects, strokes: p.strokes, deleted: !!p.deletedAt,
 }));
 export function liveOrder(n: Notebook, pages: Page[]): string[] {

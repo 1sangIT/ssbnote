@@ -141,6 +141,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     move: (from, to) => movePage(from, to),
     add: () => void addPageDialog(),
     addOutline: () => void outlineDialog(),
+    editOutline: (i) => void outlineDialog(i),
+    renameSection: (path) => void renameSection(path),
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);
 
@@ -480,22 +482,50 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     refreshUi();
   }
   /** 현재 쪽을 개요에 올리거나 이름을 바꾼다. 이름을 비우고 확인하면 개요에서 뺀다 */
-  async function outlineDialog() {
+  async function outlineDialog(i = index) {
     if (readonly) return;
-    const p = page();
+    const p = pages[i];
+    if (!p) return;
     const current = outlineTitle(p);
     const name = h('input', { type: 'text', value: current, placeholder: '예: 일정정리', autocomplete: 'off' });
-    const choice = await modal('개요 추가', h('label', { class: 'field' }, `${index + 1}쪽의 개요 이름`, name), [
+    const level = h('select', {}, ...['기본', '한 단계 들여쓰기 (하위)', '두 단계 들여쓰기', '세 단계 들여쓰기'].map((label, n) => h('option', { value: String(n) }, label)));
+    level.value = String(Math.min(3, p.level ?? 0));
+    const choice = await modal(current ? '개요 고치기' : '개요 추가', [h('label', { class: 'field' }, `${i + 1}쪽의 개요 이름`, name), h('label', { class: 'field' }, '들여쓰기 (예: 12월 아래 12.1)', level)], [
       { label: '취소', value: '' }, ...(current ? [{ label: '개요에서 빼기', value: 'remove', danger: true }] : []), { label: '확인', value: 'ok', primary: true }]).result;
-    if (!choice || page() !== p) return;
+    if (!choice || !pages.includes(p)) return;
     const next = choice === 'remove' ? '' : name.value.trim();
-    if (next === current) return;
+    const nextLevel = next ? Number(level.value) || 0 : 0;
+    if (next === current && nextLevel === (p.level ?? 0)) return;
     p.title = next;
+    if (nextLevel) p.level = nextLevel; else delete p.level;
     p.updatedAt = Date.now();
     pageSaver.mark(p);
     notebook.updatedAt = p.updatedAt;
     touchBook();
     refreshUi();
+  }
+  /** 묶음 제목(태그)의 이름을 바꾼다. 그 아래 하위 단계까지 모든 쪽에 적용된다 */
+  async function renameSection(path: string) {
+    if (readonly) return;
+    const leaf = path.split('/').pop() ?? path;
+    const name = await promptDialog('묶음 이름 고치기', '새 이름 (비우면 취소)', leaf);
+    const next = name?.replace(/\//g, '-').trim();
+    if (!next || next === leaf) return;
+    const parent = path.split('/').slice(0, -1);
+    let changed = 0;
+    for (const p of pages) {
+      const parts = p.section.split('/').map((s) => s.trim()).filter(Boolean);
+      if (parts.length <= parent.length || parts.slice(0, parent.length + 1).join('/') !== path) continue;
+      p.section = [...parent, next, ...parts.slice(parent.length + 1)].join('/');
+      p.updatedAt = Date.now();
+      pageSaver.mark(p);
+      changed++;
+    }
+    if (!changed) return;
+    notebook.updatedAt = Date.now();
+    touchBook();
+    refreshUi();
+    toast(`${changed}쪽의 묶음 이름을 "${next}"(으)로 바꿨습니다.`);
   }
   /** 옛 버전이 자동으로 붙인 제목을 지우고, PDF 자체 목차에 있는 쪽만 개요로 남긴다. 직접 붙인 이름은 건드리지 않는다 */
   async function cleanOutline() {

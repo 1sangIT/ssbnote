@@ -62,6 +62,9 @@ button.icon { min-width: 36px; padding: 6px; }
 .thumb-meta button { min-height: 28px; min-width: 26px; padding: 0; border: 0; background: transparent; }
 .handle { touch-action: none; cursor: grab; padding: 4px 8px; font-size: 18px; }
 .drop-marker { position: absolute; left: 6px; right: 6px; height: 4px; background: var(--accent); border-radius: 2px; pointer-events: none; }
+.toc-item { display: flex; align-items: stretch; }
+.toc-item .toc-row { flex: 1; min-width: 0; width: auto; }
+.toc-edit { border: 0; border-radius: 0; min-width: 40px; padding: 0 10px; color: var(--muted); background: transparent; }
 .toc-row { width: 100%; justify-content: space-between; gap: 8px; border: 0; border-radius: 0; font-size: 14px; text-align: left; }
 .toc-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .toc-num { color: var(--muted); font-size: 13px; }

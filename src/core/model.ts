@@ -42,6 +42,8 @@ export interface Page extends PageContent {
   /** 목차 계층. "1홀/A" 처럼 / 로 단계를 나눈다 */
   section: string;
   bookmarked: boolean;
+  /** 개요에서 들여쓰는 단계(0=기본, 1~3). 제목이 있을 때만 쓴다 */
+  level?: number;
   pdf?: { assetId: string; pageIndex: number };
   pdfText: string;
   updatedAt: number;
