@@ -81,10 +81,11 @@ const pixel = (p) => page.evaluate(({ x, y }) => {
   return null;
 }, p);
 
-async function newNotebook(name) {
+async function newNotebook(name, { cover = false } = {}) {
   await page.goto(URL_ + '#/');
   await btn('+ 새 노트북').click();
   await dialog().locator('input[type=text]').fill(name);
+  await dialog().getByLabel('첫 쪽에 이름을 큰 글씨로 넣기').setChecked(cover);
   await btn('만들기', dialog()).click();
   await page.waitForFunction(() => location.hash.startsWith('#/n/') && window.__tourNote?.pages.length);
   await page.locator('.stage').waitFor();
@@ -102,7 +103,17 @@ const more = async (item) => { await btn('더보기').click(); await btn(item, d
 await check('노트북 생성과 편집 화면', async () => {
   await page.goto(URL_);
   await newNotebook('CES 테스트');
-  assert.equal((await state()).count, 1);
+  const first = await state();
+  assert.equal(first.count, 1);
+  assert.equal(first.title, '', '첫 쪽에 "표지" 같은 이름표를 붙이지 않는다');
+  assert.equal(first.objects.length, 0);
+  await page.locator('.side-tabs').getByRole('tab', { name: '개요' }).click();
+  assert.equal(await page.locator('.toc-row').count(), 0, '개요는 비어 있다');
+  await page.locator('.side-tabs').getByRole('tab', { name: '썸네일' }).click();
+  // 이름 넣기를 켜고 만들면 첫 쪽에 큰 글씨로 들어간다
+  await newNotebook('표지 시험', { cover: true });
+  assert.deepEqual((await state()).objects.map((o) => o.text), ['표지 시험']);
+  await openNotebook('CES 테스트');
 });
 
 await check('펜 필기: 좌표 정확도, 균일한 굵기(필압 끔), 자동 저장, 펜 전용 자동 켜짐', async () => {
@@ -469,8 +480,17 @@ await check('페이지 속성·복제·드래그 순서 변경·삭제와 복구
   await btn('북마크', page.locator('.side-tabs')).count();
   await page.locator('.side-tabs').getByRole('tab', { name: '북마크' }).click();
   assert.equal(await page.locator('.toc-row').count(), 1);
-  await page.locator('.side-tabs').getByRole('tab', { name: '목차' }).click();
-  assert.ok((await page.locator('.toc-section').allTextContents()).includes('1홀'));
+  await page.locator('.side-tabs').getByRole('tab', { name: '개요' }).click();
+  assert.ok((await page.locator('.toc-section .toc-title').allTextContents()).includes('1홀'));
+  // 개요 추가: 현재 쪽에 이름을 붙이면 목록에 쪽 번호와 함께 올라가고, 비우면 빠진다
+  await btn('+ 개요 추가').click();
+  await dialog().locator('input[type=text]').fill('일정정리');
+  await btn('확인', dialog()).click();
+  const entry = page.locator('.toc-row', { hasText: '일정정리' });
+  assert.equal((await entry.locator('.toc-num').textContent()).trim(), String((await state()).index + 1));
+  await btn('+ 개요 추가').click();
+  await btn('개요에서 빼기', dialog()).click();
+  assert.equal(await page.locator('.toc-row', { hasText: '일정정리' }).count(), 0);
   await page.locator('.side-tabs').getByRole('tab', { name: '썸네일' }).click();
 });
 
@@ -503,12 +523,13 @@ await check('여러 노트북 격리, 다른 노트북으로 복사, 복제, 휴
   const copied = await page.evaluate(() => window.__tourNote.pages.map((p) => ({ s: p.strokes.length, o: p.objects.length })));
   assert.deepEqual(copied, [{ s: 1, o: 0 }, { s: source.strokes.length, o: source.objects.length }]);
   await page.goto(URL_ + '#/');
+  const base = await page.locator('.nb').count();
   await btn('MWC 테스트 메뉴').click(); await btn('복제', dialog()).click();
   await page.locator('.nb-open', { hasText: 'MWC 테스트 복사본' }).waitFor();
   await btn('MWC 테스트 복사본 메뉴').click(); await btn('삭제', dialog()).click(); await btn('삭제', dialog()).click();
-  await page.waitForFunction(() => document.querySelectorAll('.nb').length === 2);
+  await page.waitForFunction((n) => document.querySelectorAll('.nb').length === n, base);
   await btn('휴지통').click(); await btn('복구', dialog()).click();
-  await page.waitForFunction(() => document.querySelectorAll('.nb').length === 3);
+  await page.waitForFunction((n) => document.querySelectorAll('.nb').length === n, base + 1);
 });
 
 await check('새로고침과 브라우저 종료 후 데이터·마지막 페이지 유지', async () => {
@@ -723,31 +744,37 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
     await btn('닫기', dialog()).click();
     await configure('e2e-secret-0123456789');
     await row('왕복 테스트').first().waitFor();
-    await row('왕복 테스트').first().getByRole('button', { name: '보내기', exact: true }).click();
-    await page.getByText('Drive로 보냈습니다.').waitFor();
+    await row('왕복 테스트').first().getByRole('button', { name: '동기화', exact: true }).click();
+    await page.getByText('동기화했습니다.').first().waitFor();
     B = other; page = other.page;
     await page.goto(URL_ + '#/');
     await configure('e2e-secret-0123456789');
-    await row('왕복 테스트').getByRole('button', { name: '받기', exact: true }).click();
+    await row('왕복 테스트').getByRole('button', { name: '이 기기로 받기', exact: true }).click();
     await btn('병합 적용', dialog()).click();
     await openNotebook('왕복 테스트');
     const n = (await state()).strokes.length;
     await penStroke([await at(60, 300), await at(200, 300)]); await saved();
     await page.goto(URL_ + '#/');
     await btn('Drive 동기화').click();
-    await row('왕복 테스트').getByRole('button', { name: '보내기', exact: true }).click();
-    await page.getByText('Drive로 보냈습니다.').waitFor();
+    await row('왕복 테스트').getByRole('button', { name: '동기화', exact: true }).click();
+    await page.getByText('동기화했습니다.').first().waitFor();
     B = A; page = A.page;
     await page.goto(URL_ + '#/');
     await btn('Drive 동기화').click();
-    await row('왕복 테스트').first().getByRole('button', { name: '받기', exact: true }).click();
+    await dialog().getByText('Drive에 새 내용 있음').or(dialog().getByText('양쪽에 변경 있음')).first().waitFor();
+    await row('왕복 테스트').first().getByRole('button', { name: '동기화', exact: true }).click();
     await page.getByText('병합 미리 보기').waitFor();
     await btn('병합 적용', dialog()).click();
-    await page.getByText('받아서 합쳤습니다').waitFor();
+    await page.getByText('동기화했습니다.').first().waitFor();
     await openNotebook('왕복 테스트');
     await page.locator('.thumb[data-index="0"] .thumb-open').click();
     const first = await page.evaluate(() => window.__tourNote.pages[window.__tourNote.index].strokes.length);
     assert.ok((await page.evaluate(() => window.__tourNote.pages.map((p) => p.strokes.length))).includes(n + 1), `${first} ${n}`);
+    // 전체 동기화: 한 번에 모든 노트북
+    await page.goto(URL_ + '#/');
+    await btn('Drive 동기화').click();
+    await btn('전체 동기화', dialog()).click();
+    await page.getByText(/개 노트북을 동기화했습니다/).waitFor();
   } finally { B = A; page = A.page; await other.ctx.close(); await A.ctx.unroute('https://script.google.com/**'); }
 });
 
@@ -761,8 +788,7 @@ await check('태그 버튼과 마지막 쪽에서 밀어 새 쪽 만들기(빈 �
   await penStroke([await at(100, 100), await at(300, 120)]);
   await settle();
   await swipe({ x: c.x + 120, y: c.y }, { x: c.x - 120, y: c.y });
-  await page.waitForFunction(() => window.__tourNote.pages.length === 2);
-  assert.equal((await state()).index, 1);
+  await page.waitForFunction(() => window.__tourNote.pages.length === 2 && window.__tourNote.index === 1);
   await btn('되돌리기').click();
   await page.waitForFunction(() => window.__tourNote.pages.length === 1);
   await btn('🏷 태그').click();
@@ -860,6 +886,22 @@ await check('앱 업데이트(새 서비스 워커) 적용 후 데이터 유지'
     await page.waitForFunction((n) => document.querySelectorAll('.nb').length === n, count);
     assert.ok((await page.evaluate(() => caches.keys())).includes('tour-note-updated0001'));
   } finally { writeFileSync('dist/sw.js', sw); }
+});
+
+await check('개요: PDF를 가져와도 자동 제목은 붙지 않고, 옛 자동 제목은 "개요 정리"로 지워진다', async () => {
+  const d = await PDFDocument.create(); const f = await d.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= 8; i++) d.addPage([400, 500]).drawText(`Chapter line ${i}`, { x: 30, y: 400, size: 20, font: f });
+  await importPdf(Buffer.from(await d.save()), 'outline-8.pdf');
+  assert.equal(await page.evaluate(() => window.__tourNote.pages.every((p) => p.title === '')), true, '목차 없는 PDF는 제목 없음');
+  await page.locator('.side-tabs').getByRole('tab', { name: '개요' }).click();
+  assert.equal(await page.locator('.toc-row').count(), 0);
+  // 옛 버전처럼 첫 줄 제목을 붙이고, 한 쪽에는 직접 이름을 붙인다
+  await page.evaluate(() => window.__tourNote.pages.forEach((p, i) => { p.title = i === 2 ? '직접 붙인 이름' : p.pdfText.split('\n')[0]; }));
+  await page.evaluate(() => window.__tourNote.stage.endInteraction());
+  await more('개요 정리 (PDF 목차만 남기기)');
+  await btn('정리', dialog()).click();
+  await page.getByText('개요를 정리했습니다').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__tourNote.pages.map((p) => p.title).filter(Boolean)), ['직접 붙인 이름']);
 });
 
 await check('성능: 300쪽 PDF 가져오기·탐색·썸네일 가상화', async () => {

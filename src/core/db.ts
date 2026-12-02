@@ -81,8 +81,15 @@ export async function saveNotebookWithPages(n: Notebook, pages: Page[], assets: 
   ]);
 }
 
-export async function createNotebook(n: Notebook): Promise<Notebook> {
-  const first = newPage(n.id, n.defaultPaper, '표지');
+/** 첫 쪽은 이름표를 붙이지 않는다(개요에 올라가지 않음). withTitle이면 노트북 이름을 큰 글씨로 넣는다. 그림은 이미지 버튼으로 넣을 수 있다 */
+export async function createNotebook(n: Notebook, withTitle = false): Promise<Notebook> {
+  const first = newPage(n.id, n.defaultPaper);
+  if (withTitle && n.name.trim()) {
+    const fontSize = Math.round(first.width / 16);
+    const w = first.width * 0.8;
+    const lines = Math.max(1, Math.ceil((n.name.length * fontSize * 0.9) / w));
+    first.objects.push({ id: uid(), type: 'text', x: first.width * 0.1, y: first.height * 0.12, w, h: lines * fontSize * 1.35 + 6, text: n.name, fontSize, color: '#111111' });
+  }
   n.pageOrder = [first.id];
   n.lastPageId = first.id;
   await saveNotebookWithPages(n, [first]);

@@ -62,9 +62,11 @@ button.icon { min-width: 36px; padding: 6px; }
 .thumb-meta button { min-height: 28px; min-width: 26px; padding: 0; border: 0; background: transparent; }
 .handle { touch-action: none; cursor: grab; padding: 4px 8px; font-size: 18px; }
 .drop-marker { position: absolute; left: 6px; right: 6px; height: 4px; background: var(--accent); border-radius: 2px; pointer-events: none; }
-.toc-row { width: 100%; justify-content: flex-start; border: 0; border-radius: 0; font-size: 13px; overflow: hidden; display: block; text-align: left; text-overflow: ellipsis; }
+.toc-row { width: 100%; justify-content: space-between; gap: 8px; border: 0; border-radius: 0; font-size: 14px; text-align: left; }
+.toc-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.toc-num { color: var(--muted); font-size: 13px; }
 .toc-row.current { background: var(--accent-soft); color: var(--accent); }
-.toc-section { font-size: 13px; font-weight: 700; padding-block: 8px 2px; }
+.toc-section { font-weight: 700; }
 
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }

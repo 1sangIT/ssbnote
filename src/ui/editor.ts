@@ -1,9 +1,11 @@
-import { atomicWrite, copyPagesTo, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
+import { atomicWrite, copyPagesTo, getAsset, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
 import { History } from '../core/history';
 import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
-import { parseRange, safeUrl } from '../core/util';
+import { looksAutoTitled, outlineTitle, parseRange, safeUrl } from '../core/util';
+import { outlineByPage } from '../pdf/import';
+import { openPdf } from '../pdf/pdfjs';
 import { renderPage } from '../render/page';
 import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
@@ -138,6 +140,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     open: (i) => { go(i); if (matchMedia('(max-width: 800px)').matches) toggleSidebar(false); },
     move: (from, to) => movePage(from, to),
     add: () => void addPageDialog(),
+    addOutline: () => void outlineDialog(),
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);
 
@@ -476,6 +479,56 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     touchBook();
     refreshUi();
   }
+  /** 현재 쪽을 개요에 올리거나 이름을 바꾼다. 이름을 비우고 확인하면 개요에서 뺀다 */
+  async function outlineDialog() {
+    if (readonly) return;
+    const p = page();
+    const current = outlineTitle(p);
+    const name = h('input', { type: 'text', value: current, placeholder: '예: 일정정리', autocomplete: 'off' });
+    const choice = await modal('개요 추가', h('label', { class: 'field' }, `${index + 1}쪽의 개요 이름`, name), [
+      { label: '취소', value: '' }, ...(current ? [{ label: '개요에서 빼기', value: 'remove', danger: true }] : []), { label: '확인', value: 'ok', primary: true }]).result;
+    if (!choice || page() !== p) return;
+    const next = choice === 'remove' ? '' : name.value.trim();
+    if (next === current) return;
+    p.title = next;
+    p.updatedAt = Date.now();
+    pageSaver.mark(p);
+    notebook.updatedAt = p.updatedAt;
+    touchBook();
+    refreshUi();
+  }
+  /** 옛 버전이 자동으로 붙인 제목을 지우고, PDF 자체 목차에 있는 쪽만 개요로 남긴다. 직접 붙인 이름은 건드리지 않는다 */
+  async function cleanOutline() {
+    if (readonly) return;
+    if (!(await confirmDialog('개요 정리', 'PDF를 가져올 때 자동으로 붙은 제목을 지우고, PDF에 원래 있던 목차만 개요로 남깁니다. 직접 붙인 이름과 필기는 그대로입니다.', '정리'))) return;
+    await run(async () => {
+      stage.endInteraction();
+      const ids = [...new Set(pages.flatMap((p) => (p.pdf ? [p.pdf.assetId] : [])))];
+      let changed = 0;
+      for (const p of pages) {
+        if (looksAutoTitled(p) && !p.pdf) { p.title = ''; p.updatedAt = Date.now(); pageSaver.mark(p); changed++; } // 옛 "표지" 이름표
+      }
+      for (const id of ids) {
+        const asset = await getAsset(id);
+        if (!asset) continue;
+        const doc = await openPdf(await asset.blob.arrayBuffer());
+        try {
+          const outline = await outlineByPage(doc);
+          for (const p of pages) {
+            if (p.pdf?.assetId !== id || (p.title && !looksAutoTitled(p))) continue;
+            const next = outline.get(p.pdf.pageIndex)?.title ?? '';
+            if (next === p.title) continue;
+            p.title = next;
+            p.updatedAt = Date.now();
+            pageSaver.mark(p);
+            changed++;
+          }
+        } finally { await doc.loadingTask.destroy(); }
+      }
+      if (changed) { notebook.updatedAt = Date.now(); touchBook(); refreshUi(); }
+      toast(changed ? `개요를 정리했습니다 (${changed}쪽)` : '정리할 자동 제목이 없습니다.');
+    }, '개요를 정리하지 못했습니다');
+  }
   async function gotoDialog() {
     const n = await promptDialog('페이지 이동', `페이지 번호 (1~${pages.length})`, String(index + 1));
     if (n) go(Math.max(1, Math.min(pages.length, Number(n) || index + 1)) - 1);
@@ -530,6 +583,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       !readonly && { label: '종이 변경', run: () => void changePaper() },
       { label: '현재 페이지 관리 (속성·복제·복사·삭제)', run: () => pageMenu(index) },
       !readonly && { label: '삭제한 페이지', run: () => void trashDialog() },
+      !readonly && { label: '개요 정리 (PDF 목차만 남기기)', run: () => void cleanOutline() },
       !readonly && { label: '노트북 기본 종이', run: () => void defaultPaperDialog() },
       !readonly && { label: 'PDF 가져오기 (현재 페이지 뒤에)', run: () => void importHere() },
       { label: 'PDF 내보내기', run: () => void exportDialog() },

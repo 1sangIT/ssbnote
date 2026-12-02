@@ -1,4 +1,5 @@
 import type { Page } from '../core/model';
+import { looksAutoTitled, outlineTitle } from '../core/util';
 import { canvasBlob, renderPage } from '../render/page';
 import { button, h } from './dom';
 
@@ -6,6 +7,7 @@ export interface SidebarCallbacks {
   open: (index: number) => void;
   move: (from: number, to: number) => void;
   add: () => void;
+  addOutline: () => void;
   pageMenu: (index: number) => void;
 }
 const ITEM = 156;
@@ -26,9 +28,11 @@ export class Sidebar {
   private visible = new Map<string, HTMLImageElement>();
   private drag: { from: number; to: number } | null = null;
   private marker = h('div', { class: 'drop-marker' });
+  private addBtn: HTMLButtonElement;
 
   constructor(host: HTMLElement, private cb: SidebarCallbacks, private readonly: () => boolean) {
-    host.replaceChildren(this.tabs, button('+ 페이지', cb.add, { class: 'add-page' }), this.list);
+    this.addBtn = button('+ 페이지', () => (this.tab === 'toc' ? cb.addOutline() : cb.add()), { class: 'add-page' });
+    host.replaceChildren(this.tabs, this.list, this.addBtn);
     this.list.addEventListener('scroll', () => { if (this.tab === 'thumbs') this.renderThumbs(); }, { passive: true });
   }
   destroy(): void {
@@ -53,25 +57,41 @@ export class Sidebar {
     } else this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
   }
   private render(): void {
-    this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '목차'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
+    this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '개요'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
       button(label, () => { this.tab = id; this.list.scrollTop = 0; this.render(); this.reveal(); }, { role: 'tab', 'aria-selected': String(this.tab === id) })));
+    this.addBtn.textContent = this.tab === 'toc' ? '+ 개요 추가' : '+ 페이지';
+    this.addBtn.hidden = this.tab === 'marks';
     if (this.tab === 'thumbs') return this.renderThumbs();
     this.visible.clear();
     const rows: HTMLElement[] = [];
-    const row = (p: Page, i: number, depth: number) => button(`${i + 1}. ${p.title || '제목 없음'}`, () => this.cb.open(i), { class: `toc-row${i === this.current ? ' current' : ''}`, style: `padding-left:${8 + depth * 14}px` });
+    const row = (title: string, i: number, depth: number, header = false) => {
+      const b = button('', () => this.cb.open(i), { class: `toc-row${header ? ' toc-section' : ''}${i === this.current ? ' current' : ''}`, style: `padding-left:${10 + depth * 16}px` });
+      b.append(h('span', { class: 'toc-title' }, title), h('span', { class: 'toc-num' }, String(i + 1)));
+      return b;
+    };
     if (this.tab === 'marks') {
-      this.pages.forEach((p, i) => { if (p.bookmarked) rows.push(row(p, i, 0)); });
+      this.pages.forEach((p, i) => { if (p.bookmarked) rows.push(row(p.title || `${i + 1}쪽`, i, 0)); });
       if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '북마크한 페이지가 없습니다. 상단의 ☆ 버튼으로 추가하세요.'));
     } else {
+      // 개요 = 이름을 붙인 쪽. 같은 단계 이름(태그)은 묶음 제목으로 한 번만 보여 준다
       let path: string[] = [];
+      let last: { title: string; depth: number } | null = null;
       this.pages.forEach((p, i) => {
         const parts = p.section.split('/').map((s) => s.trim()).filter(Boolean);
         let same = 0;
         while (same < parts.length && parts[same] === path[same]) same++;
-        for (let d = same; d < parts.length; d++) rows.push(h('div', { class: 'toc-section', style: `padding-left:${8 + d * 14}px` }, parts[d]));
+        for (let d = same; d < parts.length; d++) {
+          if (!(last && last.depth === d && last.title === parts[d])) rows.push(row(parts[d], i, d, true));
+          last = { title: parts[d], depth: d };
+        }
         path = parts;
-        rows.push(row(p, i, parts.length));
+        const t = outlineTitle(p);
+        if (t) { rows.push(row(t, i, parts.length)); last = { title: t, depth: parts.length }; }
       });
+      const legacy = this.pages.filter((p) => looksAutoTitled(p)).length;
+      // 옛 버전은 모든 PDF 쪽에 제목을 붙였다. 목차 제목이 우연히 첫 줄과 같은 경우는 안내하지 않도록 대부분일 때만 알린다
+      if (legacy > 5 && legacy > this.pages.filter((p) => p.pdf).length * 0.6) rows.unshift(h('p', { class: 'muted pad' }, `자동으로 붙은 제목이 ${legacy}개 섞여 있습니다. 더보기 → "개요 정리"로 PDF 목차만 남길 수 있습니다.`));
+      if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '개요가 없습니다. 쪽을 연 뒤 아래 "+ 개요 추가"를 누르면 그 쪽이 개요에 올라갑니다.'));
     }
     this.list.replaceChildren(...rows);
   }

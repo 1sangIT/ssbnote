@@ -112,14 +112,14 @@ describe('기기 간 병합', () => {
     await use('A');
     await write('둘');
     expect((await merge(fromB)).changes.map((c) => c.kind)).toEqual(['conflict']);
-    expect(await titles()).toEqual(['표지', '둘', '둘 (충돌 사본)', '셋']);
+    expect(await titles()).toEqual(['', '둘', '둘 (충돌 사본)', '셋']);
     expect([await count('둘'), await count('둘 (충돌 사본)')]).toEqual([1, 2]);
     await merge(fromB);
     expect(await titles()).toHaveLength(4);
     const fromA = await send();
     await use('B');
     await merge(fromA);
-    expect(await titles()).toEqual(['표지', '둘', '둘 (충돌 사본)', '셋']);
+    expect(await titles()).toEqual(['', '둘', '둘 (충돌 사본)', '셋']);
     expect([await count('둘'), await count('둘 (충돌 사본)')]).toEqual([1, 2]);
     await use('A');
     expect((await merge(await (async () => { await use('B'); const f = await send(); await use('A'); return f; })())).changes.filter((c) => c.kind !== 'kept')).toEqual([]);
@@ -131,18 +131,18 @@ describe('기기 간 병합', () => {
     await use('A');
     await add('A추가');
     await merge(file);
-    expect(await titles()).toEqual(['표지', 'B추가', '둘', '셋', 'A추가']);
+    expect(await titles()).toEqual(['', 'B추가', '둘', '셋', 'A추가']);
     const back = await send();
     await use('B');
     await merge(back);
-    expect(await titles()).toEqual(['표지', 'B추가', '둘', '셋', 'A추가']);
+    expect(await titles()).toEqual(['', 'B추가', '둘', '셋', 'A추가']);
     const n = (await getNotebook(id))!;
     n.pageOrder.reverse(); n.name = '새 이름';
     await putNotebook(n);
     const reordered = await send();
     await use('A');
     await merge(reordered);
-    expect(await titles()).toEqual(['A추가', '셋', '둘', 'B추가', '표지']);
+    expect(await titles()).toEqual(['A추가', '셋', '둘', 'B추가', '']);
     expect((await getNotebook(id))!.name).toBe('새 이름');
   });
   it('삭제는 전달되고 복구할 수 있다', async () => {
@@ -151,7 +151,7 @@ describe('기기 간 병합', () => {
     const file = await send();
     await use('A');
     expect((await merge(file)).changes.map((c) => c.kind)).toEqual(['deleted']);
-    expect(await titles()).toEqual(['표지', '셋']);
+    expect(await titles()).toEqual(['', '셋']);
     expect(await getDeletedPages(id)).toHaveLength(1);
   });
   it('삭제와 수정이 충돌하면 수정본을 남긴다(양방향)', async () => {
@@ -163,7 +163,7 @@ describe('기기 간 병합', () => {
     await write('둘');
     await remove('셋');
     await merge(file);
-    expect(await titles()).toEqual(['표지', '둘', '셋']);
+    expect(await titles()).toEqual(['', '둘', '셋']);
     expect([await count('둘'), await count('셋')]).toEqual([1, 1]);
   });
   it('영구 삭제한 페이지는 목록에 되살아나지 않고, 상대에게는 휴지통으로 전달된다', async () => {
@@ -172,13 +172,13 @@ describe('기기 간 병합', () => {
     await remove('둘');
     await purgePage((await getDeletedPages(id))[0]);
     await merge(old);
-    expect(await titles()).toEqual(['표지', '셋']);
+    expect(await titles()).toEqual(['', '셋']);
     expect(await getDeletedPages(id)).toHaveLength(1);
     await purgePage((await getDeletedPages(id))[0]);
     const purged = await send();
     await use('A');
     await merge(purged);
-    expect(await titles()).toEqual(['표지', '셋']);
+    expect(await titles()).toEqual(['', '셋']);
     expect(await getDeletedPages(id)).toHaveLength(1);
   });
   it('상대가 영구 삭제했어도 내가 수정한 페이지는 남긴다', async () => {
@@ -200,7 +200,7 @@ describe('기기 간 병합', () => {
     const parsed = await parseBackup(file);
     parsed.notebooks[0].sync = { pages: {}, order: [], meta: [], purged: {} };
     await applyMerge(await planMerge(parsed));
-    expect(await titles()).toEqual(['표지', '둘', '둘 (충돌 사본)', '셋']);
+    expect(await titles()).toEqual(['', '둘', '둘 (충돌 사본)', '셋']);
   });
   it('미리 보기(planMerge)만으로는 저장소가 바뀌지 않는다', async () => {
     await setup();

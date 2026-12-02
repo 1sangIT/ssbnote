@@ -6,7 +6,7 @@ import { openPdf } from './pdfjs';
 /** 글꼴 매핑이 깨져 생기는 제어문자를 공백으로 */
 export const cleanPdfText = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').trim();
 
-async function outlineByPage(doc: PDFDocumentProxy): Promise<Map<number, { title: string; section: string }>> {
+export async function outlineByPage(doc: PDFDocumentProxy): Promise<Map<number, { title: string; section: string }>> {
   const map = new Map<number, { title: string; section: string }>();
   type Node = NonNullable<Awaited<ReturnType<PDFDocumentProxy['getOutline']>>>[number];
   const walk = async (nodes: Node[], parents: string[]) => {
@@ -52,7 +52,7 @@ export async function importPdf(file: File, onProgress: (done: number, total: nu
         ...newPage(notebook.id),
         width: view.width, height: view.height, paper: { template: 'blank', color: 'white' },
         pdf: { assetId: asset.id, pageIndex: i }, pdfText: text,
-        title: mark?.title ?? (text.split('\n')[0]?.slice(0, 40) || `${name} ${i + 1}`),
+        title: mark?.title ?? '',
         section: mark?.section ?? '',
       });
       onProgress(i + 1, doc.numPages);

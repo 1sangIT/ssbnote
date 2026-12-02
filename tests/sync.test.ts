@@ -93,9 +93,9 @@ describe('Drive 동기화', () => {
     await use('A'); await draw(id, 3);
     expect(await send(call, id, yes)).toBe('sent');
     const titles = async () => (await getPages((await getNotebook(id))!)).map((p) => `${p.title}:${p.strokes.length}`);
-    expect(await titles()).toEqual(['표지:1', '표지 (충돌 사본):2']);
+    expect(await titles()).toEqual([':1', '제목 없음 (충돌 사본):2']);
     await use('B'); await receive(call, id, yes);
-    expect(await titles()).toEqual(['표지:1', '표지 (충돌 사본):2']);
+    expect(await titles()).toEqual([':1', '제목 없음 (충돌 사본):2']);
     expect(await send(call, id, yes)).toBe('unchanged');
   });
   it('미리 보기에서 취소하면 이 기기와 Drive가 모두 그대로다', async () => {
