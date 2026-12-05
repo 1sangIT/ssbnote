@@ -57,39 +57,51 @@ export async function syncDialog(onChange: () => Promise<void>): Promise<void> {
     const ids = [...new Set([...local.map((n) => n.id), ...remote.map((r) => r.id)])];
     const fail = '동기화에 실패했습니다. 이 기기의 데이터는 안전합니다';
     const modeOf = (id: string): Mode => (local.some((n) => n.id === id) ? 'sync' : 'receive');
-    const one = (id: string) => { m.close(); void run(async () => {
-      const bar = progress('동기화');
-      try { toast(MESSAGES[await transfer(call, modeOf(id), id, (t, d, n) => bar.update(d, n || 1, `${t} ${d} / ${n}`))], undefined, 6000); }
-      finally { bar.close(); }
-      await onChange();
-    }, fail); };
-    const all = () => { m.close(); void run(async () => {
-      const bar = progress('전체 동기화');
-      const count = { done: 0, cancelled: 0 };
-      try {
-        for (const [i, id] of ids.entries()) {
-          const name = local.find((n) => n.id === id)?.name ?? remote.find((r) => r.id === id)?.name ?? '';
-          const result = await transfer(call, modeOf(id), id, (t, d, n) => bar.update(i, ids.length, `${name} · ${t} ${d} / ${n}`));
-          if (result === 'cancelled') count.cancelled++; else count.done++;
-        }
-      } finally { bar.close(); }
-      toast(`${count.done}개 노트북을 동기화했습니다.${count.cancelled ? ` (${count.cancelled}개는 취소)` : ''}`, undefined, 6000);
-      await onChange();
-    }, fail); };
     const state = (id: string) => {
       const l = local.find((n) => n.id === id), r = remote.find((n) => n.id === id);
-      if (!r) return '아직 Drive에 없음';
-      if (!l) return 'Drive에만 있음';
+      if (!r) return '아직 Drive에 없음 → 올리기';
+      if (!l) return 'Drive에만 있음 → 받기';
       const last = c.last[id] ? Date.parse(c.last[id]) : 0;
       const theirs = !last || Date.parse(r.updatedAt) > last, mine = !last || l.updatedAt > last;
       return theirs && mine ? '양쪽에 변경 있음' : theirs ? 'Drive에 새 내용 있음' : mine ? '이 기기에 보낼 내용 있음' : '최신';
     };
+    const nameOf = (id: string) => local.find((n) => n.id === id)?.name ?? remote.find((r) => r.id === id)?.name ?? '';
+    // 처음에는 바뀐 노트북만 선택해 둔다. 이미 최신인 것은 건너뛴다
+    const picked = new Set(ids.filter((id) => state(id) !== '최신'));
+    const go = () => { const list = ids.filter((id) => picked.has(id)); if (!list.length) return; m.close(); void run(async () => {
+      const bar = progress('동기화');
+      const count = { done: 0, cancelled: 0 };
+      let single: keyof typeof MESSAGES = 'sent';
+      try {
+        for (const [i, id] of list.entries()) {
+          const result = await transfer(call, modeOf(id), id, (t, d, n) => bar.update(i, list.length, `${nameOf(id)} · ${t} ${d} / ${n}`));
+          single = result;
+          if (result === 'cancelled') count.cancelled++; else count.done++;
+        }
+      } finally { bar.close(); }
+      toast(list.length === 1 ? MESSAGES[single] : `${count.done}개 노트북을 동기화했습니다.${count.cancelled ? ` (${count.cancelled}개는 취소)` : ''}`, undefined, 6000);
+      await onChange();
+    }, fail); };
+    const syncBtn = button('', go, { class: 'primary' });
+    const allBox = h('input', { type: 'checkbox' });
+    const boxes = new Map<string, HTMLInputElement>();
+    const refresh = () => {
+      syncBtn.textContent = picked.size ? `선택한 ${picked.size}개 동기화` : '동기화할 노트북을 고르세요';
+      syncBtn.disabled = !picked.size;
+      allBox.checked = picked.size === ids.length;
+      allBox.indeterminate = picked.size > 0 && picked.size < ids.length;
+    };
+    allBox.addEventListener('change', () => { for (const [id, b] of boxes) { b.checked = allBox.checked; if (allBox.checked) picked.add(id); else picked.delete(id); } refresh(); });
+    const rows = ids.map((id) => {
+      const b = h('input', { type: 'checkbox', 'aria-label': `${nameOf(id)} 선택` });
+      b.checked = picked.has(id);
+      b.addEventListener('change', () => { if (b.checked) picked.add(id); else picked.delete(id); refresh(); });
+      boxes.set(id, b);
+      return h('label', { class: 'row sync-row' }, b, h('span', {}, h('strong', {}, nameOf(id)), h('div', { class: 'muted' }, state(id))));
+    });
+    refresh();
     box.replaceChildren(
-      ...(ids.length ? [button('전체 동기화', all, { class: 'primary' })] : []),
-      ...ids.map((id) => h('div', { class: 'row between sync-row' },
-        h('span', {}, h('strong', {}, local.find((n) => n.id === id)?.name ?? remote.find((r) => r.id === id)!.name), h('div', { class: 'muted' }, state(id))),
-        button(modeOf(id) === 'sync' ? '동기화' : '이 기기로 받기', () => one(id)))),
+      ...(ids.length ? [h('label', { class: 'row sync-all' }, allBox, h('strong', {}, '전체 선택')), ...rows, syncBtn] : [h('p', { class: 'muted' }, '노트북이 없습니다.')]),
       h('p', { class: 'muted' }, '동기화는 Drive의 내용을 먼저 받아 합친 뒤 이 기기의 변경을 올립니다. 자동으로 하지는 않습니다.'));
-    if (!ids.length) box.prepend(h('p', { class: 'muted' }, '노트북이 없습니다.'));
   }, 'Drive 목록을 불러오지 못했습니다');
 }

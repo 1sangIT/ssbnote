@@ -140,5 +140,10 @@ progress { width: 100%; }
 .focus-bar button { border-color: transparent; min-height: 34px; min-width: 34px; padding: 3px 6px; font-size: 13px; }
 .focus-bar.folded > :not(.focus-fold) { display: none; }
 .editor.focus.tools-open .toolbar { display: flex; position: absolute; top: calc(max(6px, env(safe-area-inset-top)) + 48px); right: 6px; z-index: 5; max-width: calc(100% - 12px); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 3px 12px #0003; }
-.sync-row { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sync-row, .sync-all { border-bottom: 1px solid var(--line); padding: 6px 0; flex-wrap: nowrap; cursor: pointer; }
+.sync-row input, .sync-all input { width: 22px; height: 22px; flex: none; }
 input[type='password'] { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; min-height: 38px; background: #fff; }
+
+.pen-slot::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 50%; background: var(--c, #111); border: 1px solid #0006; vertical-align: -1px; }
+.focus-bar .focus-pen { min-width: 40px; }
+.focus-bar .focus-pen::before { margin-right: 3px; }

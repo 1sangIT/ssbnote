@@ -530,6 +530,43 @@ await check('검색 결과 클릭 이동', async () => {
   await btn('닫기', page.locator('.search-panel')).click();
 });
 
+await check('펜 두 자루: 각각 색·굵기를 저장하고 번갈아 쓴다', async () => {
+  await newNotebook('두 자루 펜');
+  await settle();
+  await btn('필기').click();
+  await btn('펜 1').click();
+  await btn('검정', page.locator('.toolbar')).click();
+  await btn('펜 2').click();
+  await btn('파랑', page.locator('.toolbar')).click();
+  await penStroke([await at(100, 150), await at(300, 160)]); await saved();
+  await btn('펜 1').click();
+  assert.equal(await btn('펜 1').getAttribute('aria-pressed'), 'true');
+  await penStroke([await at(100, 250), await at(300, 260)]); await saved();
+  const colors = await page.evaluate(() => window.__tourNote.pages[window.__tourNote.index].strokes.map((s) => s.color));
+  assert.deepEqual(colors.slice(-2), ['#1d4ed8', '#111111'], '펜 2는 파랑, 펜 1은 검정');
+  // 다시 펜 2로 돌아가도 파랑이 유지된다
+  await btn('펜 2').click();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tour-note-settings')).penColor), '#1d4ed8');
+});
+
+await check('화면 고정(자물쇠): 켜면 확대·휠·두 손가락으로 화면이 바뀌지 않고, 풀면 다시 된다', async () => {
+  await newNotebook('화면 고정');
+  await settle();
+  const zoom = () => page.locator('.pager button[title="화면에 맞춤"]').textContent();
+  const before = await zoom();
+  await page.locator('.pager button[aria-label="화면 고정"]').click();
+  const plus = () => page.evaluate(() => document.querySelector('button[aria-label="확대"]').click());
+  await plus();
+  assert.equal(await zoom(), before, '잠금 중에는 확대되지 않음');
+  const c = await at(300, 400);
+  await page.mouse.move(c.x, c.y);
+  await page.keyboard.down('Control'); await page.mouse.wheel(0, -300); await page.keyboard.up('Control');
+  assert.equal(await zoom(), before, '잠금 중에는 휠 확대도 막힘');
+  await page.locator('.pager button[aria-label="화면 고정 풀기"]').click();
+  await plus();
+  await page.waitForFunction((b) => document.querySelector('.pager button[title="화면에 맞춤"]').textContent !== b, before);
+});
+
 await check('여러 노트북 격리, 다른 노트북으로 복사, 복제, 휴지통 복구', async () => {
   await newNotebook('MWC 테스트');
   assert.equal((await state()).strokes.length, 0);
@@ -751,6 +788,12 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
   const URL_GAS = 'https://script.google.com/macros/s/TEST_DEPLOYMENT/exec';
   const connect = async (ctx) => ctx.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: drive.post(route.request().postData()) }));
   const row = (name) => dialog().locator('.sync-row', { hasText: name });
+  // 이 노트북 하나만 골라 동기화(나머지 선택은 모두 푼다)
+  const syncOnly = async (name) => {
+    await dialog().locator('.sync-row input').evaluateAll((els) => els.forEach((e) => { if (e.checked) e.click(); }));
+    await row(name).first().locator('input').check();
+    await dialog().getByRole('button', { name: '선택한 1개 동기화' }).click();
+  };
   const configure = async (secret) => {
     await btn('Drive 동기화').click();
     await dialog().locator('input[type=url]').fill(URL_GAS);
@@ -767,25 +810,25 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
     await btn('닫기', dialog()).click();
     await configure('e2e-secret-0123456789');
     await row('왕복 테스트').first().waitFor();
-    await row('왕복 테스트').first().getByRole('button', { name: '동기화', exact: true }).click();
+    await syncOnly('왕복 테스트');
     await page.getByText('동기화했습니다.').first().waitFor();
     B = other; page = other.page;
     await page.goto(URL_ + '#/');
     await configure('e2e-secret-0123456789');
-    await row('왕복 테스트').getByRole('button', { name: '이 기기로 받기', exact: true }).click();
+    await syncOnly('왕복 테스트');
     await btn('병합 적용', dialog()).click();
     await openNotebook('왕복 테스트');
     const n = (await state()).strokes.length;
     await penStroke([await at(60, 300), await at(200, 300)]); await saved();
     await page.goto(URL_ + '#/');
     await btn('Drive 동기화').click();
-    await row('왕복 테스트').getByRole('button', { name: '동기화', exact: true }).click();
+    await syncOnly('왕복 테스트');
     await page.getByText('동기화했습니다.').first().waitFor();
     B = A; page = A.page;
     await page.goto(URL_ + '#/');
     await btn('Drive 동기화').click();
     await dialog().getByText('Drive에 새 내용 있음').or(dialog().getByText('양쪽에 변경 있음')).first().waitFor();
-    await row('왕복 테스트').first().getByRole('button', { name: '동기화', exact: true }).click();
+    await syncOnly('왕복 테스트');
     await page.getByText('병합 미리 보기').waitFor();
     await btn('병합 적용', dialog()).click();
     await page.getByText('동기화했습니다.').first().waitFor();
@@ -796,7 +839,8 @@ await check('Drive 동기화(가짜 Apps Script): 설정·보내기·새 기기 
     // 전체 동기화: 한 번에 모든 노트북
     await page.goto(URL_ + '#/');
     await btn('Drive 동기화').click();
-    await btn('전체 동기화', dialog()).click();
+    await dialog().locator('.sync-all input').check();
+    await dialog().getByRole('button', { name: /^선택한 \d+개 동기화$/ }).click();
     await page.getByText(/개 노트북을 동기화했습니다/).waitFor();
   } finally { B = A; page = A.page; await other.ctx.close(); await A.ctx.unroute('https://script.google.com/**'); }
 });

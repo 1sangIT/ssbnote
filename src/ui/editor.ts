@@ -11,7 +11,7 @@ import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
 import { backupFlow, exportPdfFlow, importPdfFlow, pickFile, prepareImage } from './files';
 import { paperDialog, presetFields } from './paperDialog';
-import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, settings, type Mode, type Tool } from './settings';
+import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
 import { settingsDialog } from './settingsDialog';
 import { Sidebar } from './sidebar';
 import { Stage } from './stage';
@@ -75,20 +75,35 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar' });
   const selbar = h('div', { class: 'selbar', hidden: true });
   const pageLabel = button('', () => void gotoDialog(), { class: 'page-label' });
-  const zoomLabel = button('100%', () => stage.fit(), { title: '화면에 맞춤' });
+  // 화면 고정(자물쇠): 켜 두면 두 손가락·휠·확대 버튼으로 화면이 바뀌지 않는다
+  const viewFree = () => { if (!stage.viewLocked) return true; toast('화면이 고정되어 있습니다. 🔒를 눌러 풀 수 있습니다.'); return false; };
+  const lockBtns: HTMLButtonElement[] = [];
+  const makeLock = (cls = 'icon') => {
+    const b = button('🔓', () => setViewLock(!stage.viewLocked), { class: cls, title: '화면 고정(확대·이동 막기) 켜기/끄기', 'aria-label': '화면 고정' });
+    lockBtns.push(b);
+    return b;
+  };
+  function setViewLock(on: boolean) {
+    stage.viewLocked = on;
+    for (const b of lockBtns) { b.textContent = on ? '🔒' : '🔓'; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', on ? '화면 고정 풀기' : '화면 고정'); b.classList.toggle('active', on); }
+    toast(on ? '화면을 고정했습니다. 확대·이동이 막힙니다.' : '화면 고정을 풀었습니다.');
+  }
+  const zoomLabel = button('100%', () => { if (viewFree()) stage.fit(); }, { title: '화면에 맞춤' });
   const prevBtn = button('‹ 이전', () => go(index - 1));
   const nextBtn = button('다음 ›', () => go(index + 1));
   const searchPanel = h('div', { class: 'search-panel', hidden: true });
   // 넓게 보기에서만 쓰는 작은 막대. 위·아래 막대를 모두 감추고 꼭 필요한 것만 남긴다
   const focusTool = button('펜', () => app.classList.toggle('tools-open'), { title: '도구 열기·닫기' });
+  // 넓게 보기에서도 한 번에 펜 두 자루를 바꿔 쓴다
+  const focusPens = [0, 1].map((i) => button(`${i + 1}`, () => { selectPen(i); setTool('pen', 'pen'); }, { class: 'icon pen-slot focus-pen', 'aria-label': `펜 ${i + 1}`, title: `펜 ${i + 1}` }));
   const focusUndo = button('↶', () => undo(), { class: 'icon', 'aria-label': '되돌리기' });
   const focusPage = button('', () => void gotoDialog(), { class: 'focus-page', title: '페이지 이동' });
   const focusPrev = button('‹', () => go(index - 1), { class: 'icon', 'aria-label': '앞 쪽' });
   const focusNext = button('›', () => go(index + 1), { class: 'icon', 'aria-label': '뒤 쪽' });
   let wide = false;
-  const focusFit = button('폭', () => { wide = !wide; if (wide) stage.fitWidth(); else stage.fit(); focusFit.textContent = wide ? '쪽' : '폭'; }, { class: 'icon', title: '폭 맞춤 / 한 쪽 보기' });
+  const focusFit = button('폭', () => { if (!viewFree()) return; wide = !wide; if (wide) stage.fitWidth(); else stage.fit(); focusFit.textContent = wide ? '쪽' : '폭'; }, { class: 'icon', title: '폭 맞춤 / 한 쪽 보기' });
   const focusFold = button('»', () => foldFocusBar(), { class: 'icon focus-fold', 'aria-label': '막대 접기' });
-  const focusBar = h('div', { class: 'focus-bar', role: 'toolbar', 'aria-label': '넓게 보기' }, focusFold, focusTool, focusUndo, focusPrev, focusPage, focusNext, focusFit,
+  const focusBar = h('div', { class: 'focus-bar', role: 'toolbar', 'aria-label': '넓게 보기' }, focusFold, focusTool, ...focusPens, focusUndo, focusPrev, focusPage, focusNext, focusFit, makeLock(),
     button('✕', () => toggleFullscreen(), { class: 'icon', 'aria-label': '전체 화면 종료' }));
   function foldFocusBar(folded = !focusBar.classList.contains('folded')) {
     focusBar.classList.toggle('folded', folded);
@@ -110,9 +125,9 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       h('main', { class: 'main' }, toolbar,
         h('div', { class: 'stage-wrap' }, stageEl, selbar, searchPanel, focusBar),
         h('footer', { class: 'pager' }, prevBtn, pageLabel, nextBtn, h('span', { class: 'spacer-x' }),
-          button('−', () => stage.zoomBy(0.8), { class: 'icon', 'aria-label': '축소' }), zoomLabel,
-          button('+', () => stage.zoomBy(1.25), { class: 'icon', 'aria-label': '확대' }),
-          button('폭 맞춤', () => stage.fitWidth())))));
+          button('−', () => { if (viewFree()) stage.zoomBy(0.8); }, { class: 'icon', 'aria-label': '축소' }), zoomLabel,
+          button('+', () => { if (viewFree()) stage.zoomBy(1.25); }, { class: 'icon', 'aria-label': '확대' }),
+          button('폭 맞춤', () => { if (viewFree()) stage.fitWidth(); }), makeLock()))));
   // 버튼을 눌러도 텍스트 입력의 포커스를 빼앗지 않는다(눌린 버튼이 다시 그려져 클릭이 사라지는 것 방지)
   app.addEventListener('mousedown', (e) => { if ((e.target as Element).closest('button')) e.preventDefault(); });
   // 넓게 보기에서 종이에 손이나 펜이 닿으면 펼쳐 둔 도구를 닫는다
@@ -209,13 +224,20 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       h('span', { class: 'group' }, ...colors.map(([c, name]) => b('', () => { set(c); renderToolbar(); }, c === current, { class: 'swatch', style: `--c:${c}`, 'aria-label': name, title: name })));
     const sizes = (list: number[], current: number, set: (n: number) => void) =>
       h('span', { class: 'group' }, ...list.map((n, i) => b('', () => { set(n); renderToolbar(); }, n === current, { class: `size s${i}`, 'aria-label': ['가늘게', '보통', '굵게'][i] })));
+    // 펜 두 자루: 색과 굵기를 따로 정해 두고 번갈아 쓴다
+    const penSlots = () => h('span', { class: 'group pen-slots' }, ...[0, 1].map((i) => {
+      const color = i === settings.penSlot ? settings.penColor : (settings.pens?.[i]?.color ?? '#111111');
+      const on = i === settings.penSlot;
+      const slot = b(`펜 ${i + 1}`, () => { selectPen(i); renderToolbar(); }, on, { class: 'pen-slot', style: `--c:${color}`, title: `펜 ${i + 1} (색·굵기를 따로 저장)` });
+      return slot;
+    }));
     const items: (HTMLElement | null)[] = [
       h('span', { class: 'group modes' }, b('읽기', () => setTool('read'), mode === 'read'), b('필기', () => setTool('pen'), mode === 'pen', { disabled: readonly }), b('편집', () => setTool('edit'), mode === 'edit', { disabled: readonly })),
     ];
     if (mode === 'pen') {
       items.push(h('span', { class: 'group' },
         ...([['pen', '펜'], ['hl', '형광펜'], ['eraser', '지우개'], ['lasso', '올가미']] as [Tool, string][]).map(([t, l]) => b(l, () => setTool('pen', t), tool === t))));
-      if (tool === 'pen') items.push(swatches(PEN_COLORS, settings.penColor, (c) => saveSettings({ penColor: c })), sizes(PEN_SIZES, settings.penSize, (n) => saveSettings({ penSize: n })));
+      if (tool === 'pen') items.push(penSlots(), swatches(PEN_COLORS, settings.penColor, (c) => setPenStyle({ color: c })), sizes(PEN_SIZES, settings.penSize, (n) => setPenStyle({ size: n })));
       if (tool === 'hl') items.push(swatches(HL_COLORS, settings.hlColor, (c) => saveSettings({ hlColor: c })), sizes(HL_SIZES, settings.hlSize, (n) => saveSettings({ hlSize: n })));
       if (tool === 'pen' || tool === 'hl') items.push(b('직선', () => { saveSettings({ ruler: !settings.ruler }); renderToolbar(); }, settings.ruler));
       if (tool === 'eraser') items.push(
@@ -238,6 +260,12 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     toolbar.replaceChildren(...items.filter((x): x is HTMLElement => !!x));
     const names: Partial<Record<Tool, string>> = { pen: '펜', hl: '형광펜', eraser: '지우개', lasso: '올가미', select: '선택', text: '텍스트' };
     focusTool.textContent = `${mode === 'read' ? '읽기' : (names[tool] ?? '도구')} ▾`;
+    focusPens.forEach((fb, i) => {
+      const color = i === settings.penSlot ? settings.penColor : (settings.pens?.[i]?.color ?? '#111111');
+      fb.style.setProperty('--c', color);
+      fb.setAttribute('aria-pressed', String(mode === 'pen' && tool === 'pen' && i === settings.penSlot));
+      fb.disabled = readonly;
+    });
     focusUndo.disabled = mode === 'read' || !histories.get(page().id)?.canUndo;
   }
   function renderSelbar() {

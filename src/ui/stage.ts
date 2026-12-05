@@ -55,6 +55,8 @@ export class Stage {
   private height = 0;
   private dpr = 1;
   private fitted = true;
+  /** true면 두 손가락·휠로 화면을 확대/이동하지 않는다(필기 중 실수 방지) */
+  viewLocked = false;
   private op: Op | null = null;
   private opPointer = -1;
   private savedView: View | null = null;
@@ -104,7 +106,7 @@ export class Stage {
     this.selectedStrokes.clear();
     this.base = this.detail = null;
     this.rendered = null;
-    this.fit();
+    if (this.viewLocked) this.applyView(this.view); else this.fit();
     this.renderObjects();
     this.cb.selection();
   }
@@ -561,6 +563,7 @@ export class Stage {
     on('wheel', (e) => {
       if (!this.page || this.arbiter.penDown) return;
       e.preventDefault();
+      if (this.viewLocked) return;
       const r = el.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) this.zoomBy(Math.exp(-e.deltaY * 0.004), e.clientX - r.left, e.clientY - r.top);
       else { this.fitted = false; this.applyView({ ...this.view, tx: this.view.tx - e.deltaX, ty: this.view.ty - e.deltaY }); }
@@ -599,6 +602,7 @@ export class Stage {
         case 'drawCancel': if (a.id === this.opPointer) this.cancelOp(); break;
         case 'gestureStart': this.savedView = { ...this.view }; break;
         case 'gestureMove': {
+          if (this.viewLocked) break;
           this.fitted &&= a.scale === 1;
           const moved = { ...this.view, tx: this.view.tx + a.dx, ty: this.view.ty + a.dy };
           const min = this.fitScale() * 0.5;

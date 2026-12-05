@@ -24,7 +24,7 @@ try {
   await page.locator('dialog input[type=password]').fill('shot-secret-0123456789');
   await page.getByRole('button', { name: '연결 확인 후 저장' }).click();
   await page.locator('.sync-row').first().waitFor();
-  await page.locator('.sync-row', { hasText: '테스트' }).getByRole('button', { name: '동기화' }).click();
+  await page.getByRole('button', { name: /^선택한 \d+개 동기화$/ }).click();
   await page.getByText('동기화했습니다.').waitFor();
   await page.getByRole('button', { name: 'Drive 동기화' }).click();
   await page.locator('.sync-row').first().waitFor();
