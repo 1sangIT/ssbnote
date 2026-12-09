@@ -225,9 +225,9 @@ export class Stage {
       this.dirty = { bg: false, ink: false, live: false };
     });
   }
-  /** 입력 층은 화면 갱신을 기다리지 않고 바로 내보내도록(desynchronized) 열어 쓰는 동안의 지연을 줄인다 */
+  // desynchronized는 일부 기기(Viwoods)에서 투명한 층이 검게 나와 쓰지 않는다
   private ctx2d(c: HTMLCanvasElement): CanvasRenderingContext2D {
-    return c.getContext('2d', c === this.live ? { desynchronized: true } : undefined)!;
+    return c.getContext('2d')!;
   }
   private context(c: HTMLCanvasElement): CanvasRenderingContext2D {
     const ctx = this.ctx2d(c);
