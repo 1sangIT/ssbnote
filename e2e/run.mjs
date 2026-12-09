@@ -567,6 +567,16 @@ await check('화면 고정(자물쇠): 켜면 확대·휠·두 손가락으로 �
   await page.waitForFunction((b) => document.querySelector('.pager button[title="화면에 맞춤"]').textContent !== b, before);
 });
 
+await check('넓게 보기에서도 ☰ 인덱스 버튼으로 목차를 열고, 항목을 누르면 이동하며 닫힌다', async () => {
+  await page.locator('button[aria-label="전체 화면"]').click();
+  assert.equal(await page.locator('.sidebar').isVisible(), false, '넓게 보기에서는 인덱스가 감춰져 있음');
+  await page.locator('.focus-bar button[aria-label="인덱스"]').click();
+  await page.waitForFunction(() => { const s = document.querySelector('.sidebar'); return s && getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().width > 100; });
+  await page.locator('.sidebar .toc-row, .sidebar .thumb').first().click();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sidebar')).display === 'none');
+  await page.locator('.focus-bar button[aria-label="전체 화면 종료"]').click();
+});
+
 await check('여러 노트북 격리, 다른 노트북으로 복사, 복제, 휴지통 복구', async () => {
   await newNotebook('MWC 테스트');
   assert.equal((await state()).strokes.length, 0);

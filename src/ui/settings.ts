@@ -17,6 +17,8 @@ export interface Settings {
   eraserMode: 'stroke' | 'partial';
   eraserSize: number;
   eink: boolean;
+  /** 쓰는 중에는 새로 그은 부분만 단순한 선으로 바로 덧그린다(지연 감소). 손을 떼면 매끈한 선으로 바뀐다 */
+  fastInk: boolean;
   /** 펜 옆 버튼을 누른 채 그을 때 */
   penButton: 'eraser' | 'none';
   /** 필압에 따라 굵기를 바꾼다. 끄면 균일한 굵기 */
@@ -39,7 +41,7 @@ const KEY = 'tour-note-settings';
 const defaults: Settings = {
   penOnly: null, palmSize: DEFAULT_ARBITER.palmSize, penColor: PEN_COLORS[0][0], penSize: PEN_SIZES[1],
   pens: [{ color: PEN_COLORS[0][0], size: PEN_SIZES[1] }, { color: PEN_COLORS[1][0], size: PEN_SIZES[1] }], penSlot: 0,
-  hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, sidebar: null,
+  hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, fastInk: true, sidebar: null,
   penPressure: false, penButton: 'eraser', twoFingerUndo: true, holdStraight: true, ruler: false,
 };
 

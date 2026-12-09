@@ -225,8 +225,12 @@ export class Stage {
       this.dirty = { bg: false, ink: false, live: false };
     });
   }
+  /** 입력 층은 화면 갱신을 기다리지 않고 바로 내보내도록(desynchronized) 열어 쓰는 동안의 지연을 줄인다 */
+  private ctx2d(c: HTMLCanvasElement): CanvasRenderingContext2D {
+    return c.getContext('2d', c === this.live ? { desynchronized: true } : undefined)!;
+  }
   private context(c: HTMLCanvasElement): CanvasRenderingContext2D {
-    const ctx = c.getContext('2d')!;
+    const ctx = this.ctx2d(c);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
     const { scale, tx, ty } = this.view;
@@ -324,7 +328,7 @@ export class Stage {
 
   /** E-Ink 빠른 필기: 화면을 지우지 않고 from번째 점부터의 새 부분만 바로 덧그린다 */
   private drawTail(s: Stroke, real: boolean, from: number): void {
-    const ctx = this.live.getContext('2d')!;
+    const ctx = this.ctx2d(this.live);
     const { scale, tx, ty } = this.view;
     ctx.setTransform(scale * this.dpr, 0, 0, scale * this.dpr, tx * this.dpr, ty * this.dpr);
     ctx.strokeStyle = s.color;
@@ -669,7 +673,7 @@ export class Stage {
         // 필압을 끄면 압력을 0.5로 고정해 균일한 굵기로 그린다(pressure: true = 속도 흉내도 끔)
         const real = e.pointerType === 'pen' && settings.penPressure;
         const uniform = !settings.penPressure;
-        this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, fast: settings.eink && !hl && !settings.ruler, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
+        this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, fast: (settings.eink || settings.fastInk) && !hl && !settings.ruler, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
         this.armHold();
         const op = this.op as Extract<Op, { type: 'ink' }>;
         if (op.fast) { this.drawTail(op.stroke, op.real, 0); return; }

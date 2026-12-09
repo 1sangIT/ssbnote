@@ -103,7 +103,14 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   let wide = false;
   const focusFit = button('폭', () => { if (!viewFree()) return; wide = !wide; if (wide) stage.fitWidth(); else stage.fit(); focusFit.textContent = wide ? '쪽' : '폭'; }, { class: 'icon', title: '폭 맞춤 / 한 쪽 보기' });
   const focusFold = button('»', () => foldFocusBar(), { class: 'icon focus-fold', 'aria-label': '막대 접기' });
-  const focusBar = h('div', { class: 'focus-bar', role: 'toolbar', 'aria-label': '넓게 보기' }, focusFold, focusTool, ...focusPens, focusUndo, focusPrev, focusPage, focusNext, focusFit, makeLock(),
+  // 넓게 보기에서도 인덱스(개요)·검색을 바로 연다
+  const focusIndex = button('☰', () => toggleFocusIndex(), { class: 'icon', 'aria-label': '인덱스', title: '인덱스 열기·닫기' });
+  const focusSearch = button('🔍', () => toggleSearch(), { class: 'icon', 'aria-label': '검색' });
+  function toggleFocusIndex(open = !app.classList.contains('index-open')) {
+    app.classList.toggle('index-open', open);
+    if (open) { app.classList.remove('tools-open'); requestAnimationFrame(() => sidebar.reveal()); }
+  }
+  const focusBar = h('div', { class: 'focus-bar', role: 'toolbar', 'aria-label': '넓게 보기' }, focusFold, focusIndex, focusSearch, focusTool, ...focusPens, focusUndo, focusPrev, focusPage, focusNext, focusFit, makeLock(),
     button('✕', () => toggleFullscreen(), { class: 'icon', 'aria-label': '전체 화면 종료' }));
   function foldFocusBar(folded = !focusBar.classList.contains('folded')) {
     focusBar.classList.toggle('folded', folded);
@@ -131,7 +138,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   // 버튼을 눌러도 텍스트 입력의 포커스를 빼앗지 않는다(눌린 버튼이 다시 그려져 클릭이 사라지는 것 방지)
   app.addEventListener('mousedown', (e) => { if ((e.target as Element).closest('button')) e.preventDefault(); });
   // 넓게 보기에서 종이에 손이나 펜이 닿으면 펼쳐 둔 도구를 닫는다
-  stageEl.addEventListener('pointerdown', () => app.classList.remove('tools-open'), true);
+  stageEl.addEventListener('pointerdown', () => app.classList.remove('tools-open', 'index-open'), true);
   root.replaceChildren(app);
 
   const stage = new Stage(stageEl, {
@@ -152,7 +159,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   });
   stage.readonly = readonly;
   const sidebar = new Sidebar(sideEl, {
-    open: (i) => { go(i); if (matchMedia('(max-width: 800px)').matches) toggleSidebar(false); },
+    open: (i) => { go(i); app.classList.remove('index-open'); if (matchMedia('(max-width: 800px)').matches) toggleSidebar(false); },
     move: (from, to) => movePage(from, to),
     add: () => void addPageDialog(),
     addOutline: () => void outlineDialog(),
@@ -674,7 +681,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   function toggleFullscreen() {
     const on = !app.classList.contains('focus');
     app.classList.toggle('focus', on);
-    app.classList.remove('tools-open');
+    app.classList.remove('tools-open', 'index-open');
     if (on) { void document.documentElement.requestFullscreen?.().catch(() => {}); }
     else if (document.fullscreenElement) void document.exitFullscreen();
   }
