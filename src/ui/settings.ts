@@ -33,7 +33,7 @@ export interface Settings {
 
 export const PEN_COLORS: [string, string][] = [['#111111', '검정'], ['#d92d20', '빨강'], ['#1d4ed8', '파랑']];
 export const HL_COLORS: [string, string][] = [['#ffd60a', '노랑'], ['#4ade80', '초록'], ['#f472b6', '분홍']];
-export const PEN_SIZES = [1.6, 2.8, 5];
+export const PEN_SIZES = [1.6, 3.6, 5];
 export const HL_SIZES = [10, 16, 24];
 export const ERASER_SIZES = [6, 12, 24];
 
