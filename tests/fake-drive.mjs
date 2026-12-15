@@ -13,15 +13,28 @@ export function createFakeDrive(secret) {
     setContent(text) { bytes = Buffer.from(text, 'utf8'); },
     setTrashed(v) { this.trashed = v; },
   });
-  const folder = {
-    getFilesByName: (name) => iterator(files.filter((f) => !f.trashed && f.getName() === name)),
-    getFiles: () => iterator(files.filter((f) => !f.trashed)),
-    createFile(a, content) {
-      const f = typeof a === 'string' ? makeFile(a, Buffer.from(content, 'utf8')) : makeFile(a.name, a.bytes);
-      files.push(f);
-      return f;
-    },
+  const makeFolder = (list) => {
+    const subs = new Map();
+    return {
+      getFilesByName: (name) => iterator(list.filter((f) => !f.trashed && f.getName() === name)),
+      getFiles: () => iterator(list.filter((f) => !f.trashed)),
+      getFoldersByName: (name) => iterator(subs.has(name) ? [subs.get(name)] : []),
+      createFolder: (name) => {
+        const subFiles = [];
+        const sub = makeFolder(subFiles);
+        sub._files = subFiles;
+        subs.set(name, sub);
+        return sub;
+      },
+      createFile(a, content) {
+        const f = typeof a === 'string' ? makeFile(a, Buffer.from(content, 'utf8')) : makeFile(a.name, a.bytes);
+        list.push(f);
+        return f;
+      },
+      _subs: subs,
+    };
   };
+  const folder = makeFolder(files);
   let created = false;
   const globals = {
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, value) => cache.set(key, value) }) },
@@ -39,6 +52,7 @@ export function createFakeDrive(secret) {
   return {
     files,
     names: () => files.filter((f) => !f.trashed).map((f) => f.getName()),
+    pdfNames: () => (folder._subs.get('AI_PDF')?._files ?? []).filter((f) => !f.trashed).map((f) => f.getName()),
     post: (contents) => doPost({ postData: { contents } }),
   };
 }

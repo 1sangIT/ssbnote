@@ -1,15 +1,48 @@
-import { listNotebooks } from '../core/db';
-import { checkUrl, httpCall, receive, send, type Call, type RemoteSummary } from '../core/sync';
+import { getNotebook, getPages, listNotebooks } from '../core/db';
+import { CHUNK, checkUrl, httpCall, receive, send, type Call, type RemoteSummary } from '../core/sync';
+import { exportPdf } from '../pdf/export';
 import { button, h, modal, progress, run, toast } from './dom';
-import { confirmMerge, withNotebookLocks } from './files';
+import { browserExportEnv, confirmMerge, withNotebookLocks } from './files';
 
 const KEY = 'ssbnote-sync';
-interface Config { url: string; secret: string; last: Record<string, string> }
+interface Config { url: string; secret: string; last: Record<string, string>; exportPdf?: boolean }
 function config(): Config {
-  try { return { url: '', secret: '', last: {}, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; }
-  catch { return { url: '', secret: '', last: {} }; }
+  try { return { url: '', secret: '', last: {}, exportPdf: false, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; }
+  catch { return { url: '', secret: '', last: {}, exportPdf: false }; }
 }
 const save = (c: Config) => localStorage.setItem(KEY, JSON.stringify(c));
+
+function toBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(out);
+}
+
+const MAX_AI_PDF_BYTES = 32 * 1024 * 1024;
+async function uploadAiPdf(call: Call, id: string, report?: (message: string, done: number, total: number) => void): Promise<'ok' | 'skipped' | 'too_large' | 'unsupported'> {
+  const nb = await getNotebook(id);
+  if (!nb || nb.deletedAt) return 'skipped';
+  const pages = await getPages(nb);
+  if (!pages.length) return 'skipped';
+  const { bytes } = await exportPdf(pages, browserExportEnv, (d, t) => report?.('AI용 PDF 만드는 중', d, t));
+  if (bytes.length > MAX_AI_PDF_BYTES) return 'too_large';
+  const parts = Math.max(1, Math.ceil(bytes.length / CHUNK));
+  const key = `p-${id}-${Date.now().toString(36)}`;
+  for (let i = 0; i < parts; i++) {
+    report?.('AI용 PDF 올리는 중', i + 1, parts);
+    const slice = bytes.subarray(i * CHUNK, Math.min(bytes.length, (i + 1) * CHUNK));
+    await call('put', { key, part: i, data: toBase64(slice) });
+  }
+  try {
+    await call('commitPdf', { id, name: nb.name, key, parts, size: bytes.length });
+    return 'ok';
+  } catch (e) {
+    if (String((e as Error)?.message || e).includes('알 수 없는 요청')) return 'unsupported';
+    throw e;
+  }
+}
 
 /** 연결 설정. 비밀번호는 이 브라우저에만 저장되며 백업 파일에는 들어가지 않는다. */
 async function settingsForm(): Promise<boolean> {
@@ -68,18 +101,33 @@ export async function syncDialog(onChange: () => Promise<void>): Promise<void> {
     const nameOf = (id: string) => local.find((n) => n.id === id)?.name ?? remote.find((r) => r.id === id)?.name ?? '';
     // 처음에는 바뀐 노트북만 선택해 둔다. 이미 최신인 것은 건너뛴다
     const picked = new Set(ids.filter((id) => state(id) !== '최신'));
+    const pdfBox = h('input', { type: 'checkbox' });
+    pdfBox.checked = !!c.exportPdf;
+    pdfBox.addEventListener('change', () => { const cur = config(); cur.exportPdf = pdfBox.checked; save(cur); });
     const go = () => { const list = ids.filter((id) => picked.has(id)); if (!list.length) return; m.close(); void run(async () => {
       const bar = progress('동기화');
-      const count = { done: 0, cancelled: 0 };
+      const count = { done: 0, cancelled: 0, pdfOk: 0, pdfTooLarge: 0 };
+      let pdfUnsupported = false;
       let single: keyof typeof MESSAGES = 'sent';
       try {
         for (const [i, id] of list.entries()) {
           const result = await transfer(call, modeOf(id), id, (t, d, n) => bar.update(i, list.length, `${nameOf(id)} · ${t} ${d} / ${n}`));
           single = result;
-          if (result === 'cancelled') count.cancelled++; else count.done++;
+          if (result === 'cancelled') { count.cancelled++; continue; }
+          count.done++;
+          if (pdfBox.checked && !pdfUnsupported && result !== 'none') {
+            const pr = await uploadAiPdf(call, id, (t, d, n) => bar.update(i, list.length, `${nameOf(id)} · ${t} ${d} / ${n}`));
+            if (pr === 'ok') count.pdfOk++;
+            else if (pr === 'too_large') count.pdfTooLarge++;
+            else if (pr === 'unsupported') pdfUnsupported = true;
+          }
         }
       } finally { bar.close(); }
-      toast(list.length === 1 ? MESSAGES[single] : `${count.done}개 노트북을 동기화했습니다.${count.cancelled ? ` (${count.cancelled}개는 취소)` : ''}`, undefined, 6000);
+      let msg = list.length === 1 ? MESSAGES[single] : `${count.done}개 노트북을 동기화했습니다.${count.cancelled ? ` (${count.cancelled}개는 취소)` : ''}`;
+      if (count.pdfOk) msg += ` AI용 PDF ${count.pdfOk}개 저장됨.`;
+      if (count.pdfTooLarge) msg += ` (32MB 초과 ${count.pdfTooLarge}개 PDF 생략)`;
+      if (pdfUnsupported) msg += ' (AI용 PDF 저장은 Apps Script 최신 재배포 필요)';
+      toast(msg, undefined, 7000);
       await onChange();
     }, fail); };
     const syncBtn = button('', go, { class: 'primary' });
@@ -101,7 +149,12 @@ export async function syncDialog(onChange: () => Promise<void>): Promise<void> {
     });
     refresh();
     box.replaceChildren(
-      ...(ids.length ? [h('label', { class: 'row sync-all' }, allBox, h('strong', {}, '전체 선택')), ...rows, syncBtn] : [h('p', { class: 'muted' }, '노트북이 없습니다.')]),
+      ...(ids.length ? [
+        h('label', { class: 'row sync-all' }, allBox, h('strong', {}, '전체 선택')),
+        ...rows,
+        h('label', { class: 'row sync-row' }, pdfBox, h('span', {}, h('strong', {}, 'AI 열람용 PDF 함께 저장'), h('div', { class: 'muted' }, 'Drive의 SSBNOTE_Sync/AI_PDF 폴더에 노트당 최신 PDF 1개만 덮어씁니다.'))),
+        syncBtn,
+      ] : [h('p', { class: 'muted' }, '노트북이 없습니다.')]),
       h('p', { class: 'muted' }, '동기화는 Drive의 내용을 먼저 받아 합친 뒤 이 기기의 변경을 올립니다. 자동으로 하지는 않습니다.'));
   }, 'Drive 목록을 불러오지 못했습니다');
 }

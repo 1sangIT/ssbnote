@@ -7,10 +7,13 @@
 const API_SECRET = '여기에-16자-이상의-새-비밀번호';
 
 const FOLDER_NAME = 'SSBNOTE_Sync';
+const PDF_FOLDER_NAME = 'AI_PDF';
 const PROTOCOL = 1;
 const MAX_CHUNK = 4 * 1024 * 1024;
 const MAX_BODY = 6 * 1024 * 1024;
 const MAX_PARTS = 64; // 파일당 최대 256 MiB
+const MAX_PDF_PARTS = 8; // AI 열람용 PDF 최대 32 MiB
+const MAX_PDF_BYTES = MAX_PDF_PARTS * MAX_CHUNK;
 const MAX_ASSETS = 500;
 const MAX_NOTE_BYTES = 256 * 1024 * 1024;
 const KEEP_STATES = 5; // 노트북별로 보관하는 이전 상태 수
@@ -31,7 +34,7 @@ function doPost(e) {
     if (!req || typeof req !== 'object' || Array.isArray(req)) throw new Error('잘못된 요청입니다.');
     if (API_SECRET.indexOf('여기에') === 0 || API_SECRET.length < 16) return json_({ ok: false, error: '스크립트의 API_SECRET을 16자 이상으로 바꾼 뒤 다시 배포하세요.' });
     if (req.secret !== API_SECRET) return json_({ ok: false, error: '비밀번호가 일치하지 않습니다.' });
-    const actions = { ping: ping_, list: list_, head: head_, has: has_, put: put_, get: get_, commit: commit_ };
+    const actions = { ping: ping_, list: list_, head: head_, has: has_, put: put_, get: get_, commit: commit_, commitPdf: commitPdf_ };
     if (!Object.prototype.hasOwnProperty.call(actions, req.action)) return json_({ ok: false, error: '알 수 없는 요청입니다.' });
     budget_();
     validateRequest_(req);
@@ -49,6 +52,10 @@ function json_(obj) {
 function syncFolder_() {
   const found = DriveApp.getRootFolder().getFoldersByName(FOLDER_NAME);
   return found.hasNext() ? found.next() : DriveApp.getRootFolder().createFolder(FOLDER_NAME);
+}
+function pdfFolder_(folder) {
+  const found = folder.getFoldersByName(PDF_FOLDER_NAME);
+  return found.hasNext() ? found.next() : folder.createFolder(PDF_FOLDER_NAME);
 }
 function safe_(value) {
   const s = typeof value === 'string' ? value : '';
@@ -154,6 +161,44 @@ function commit_(req) {
   }
 }
 
+/** 업로드된 임시 조각(p-<id>-*)을 합쳐 AI_PDF 폴더에 노트당 최신 PDF 1개만 유지한다. */
+function commitPdf_(req) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const folder = syncFolder_();
+    const chunkFiles = [];
+    for (let i = 0; i < req.parts; i++) {
+      const f = file_(folder, blobName_(req.key, i));
+      const expected = Math.min(MAX_CHUNK, req.size - i * MAX_CHUNK);
+      if (!f || f.getSize() !== expected) throw new Error('올린 PDF 조각의 개수 또는 크기가 맞지 않습니다.');
+      chunkFiles.push(f);
+    }
+    let bytes;
+    if (chunkFiles.length === 1) {
+      bytes = chunkFiles[0].getBlob().getBytes();
+    } else {
+      const arrays = chunkFiles.map(function (f) { return f.getBlob().getBytes(); });
+      bytes = Array.isArray(arrays[0]) ? [].concat.apply([], arrays) : Buffer.concat(arrays);
+    }
+    const clean = (req.name || 'ssbnote').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 80) || 'ssbnote';
+    const suffix = ' (' + safe_(req.id) + ').pdf';
+    const fileName = clean + suffix;
+    const outFolder = pdfFolder_(folder);
+    const it = outFolder.getFiles();
+    while (it.hasNext()) {
+      const prev = it.next();
+      const pn = prev.getName();
+      if (pn.length >= suffix.length && pn.slice(pn.length - suffix.length) === suffix) prev.setTrashed(true);
+    }
+    outFolder.createFile(Utilities.newBlob(bytes, 'application/pdf', fileName));
+    chunkFiles.forEach(function (f) { f.setTrashed(true); });
+    return { fileName: fileName, size: req.size };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** 인증 후의 전체 요청량만 제한한다. IP별 방어/공개 URL DoS 방어는 아니다.
  * Cache는 최선 노력이며 Google 실행 쿼터 자체를 보호하지 못한다. */
 function budget_() {
@@ -179,7 +224,7 @@ function reference_(ref) {
   if (ref.parts !== Math.max(1, Math.ceil(ref.size / MAX_CHUNK))) throw new Error('파일 조각 수가 맞지 않습니다.');
 }
 function validateRequest_(r) {
-  if (['head', 'commit'].indexOf(r.action) >= 0) safe_(r.id);
+  if (['head', 'commit', 'commitPdf'].indexOf(r.action) >= 0) safe_(r.id);
   if (r.action === 'get' || r.action === 'put') { safe_(r.key); part_(r.part); }
   if (r.action === 'put') {
     if (typeof r.data !== 'string' || r.data.length > 4 * Math.ceil(MAX_CHUNK / 3) ||
@@ -210,5 +255,13 @@ function validateRequest_(r) {
       total += a.size;
     });
     if (total > MAX_NOTE_BYTES) throw new Error('노트당 동기화 자료는 256 MiB 이하여야 합니다.');
+  }
+  if (r.action === 'commitPdf') {
+    safe_(r.key);
+    if (r.key.indexOf('p-' + r.id + '-') !== 0) throw new Error('다른 노트의 PDF 조각은 사용할 수 없습니다.');
+    integer_(r.size, 1, MAX_PDF_BYTES);
+    integer_(r.parts, 1, MAX_PDF_PARTS);
+    if (r.parts !== Math.ceil(r.size / MAX_CHUNK)) throw new Error('PDF 조각 수가 맞지 않습니다.');
+    if (typeof r.name !== 'string' || r.name.length > 200) throw new Error('PDF 이름이 잘못되었습니다.');
   }
 }

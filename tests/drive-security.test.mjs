@@ -75,3 +75,20 @@ test('인증 후 요청 예산을 넘으면 차단한다 (best effort)', () => {
   for (let i = 0; i < 1200; i++) assert.equal(call('ping').ok, true);
   assert.equal(call('ping').ok, false);
 });
+test('AI 열람용 PDF는 AI_PDF 폴더에 노트당 최신 1개만 유지하고 임시 조각을 지운다', () => {
+  const { drive, call } = setup();
+  const pdf1 = Buffer.from('%PDF-1.7 first').toString('base64');
+  assert.equal(call('put', { key: 'p-note1-1', part: 0, data: pdf1 }).ok, true);
+  // 다른 노트 키 거부
+  assert.equal(call('commitPdf', { id: 'other', name: '메모', key: 'p-note1-1', parts: 1, size: 14 }).ok, false);
+  // 정상 저장
+  const r1 = call('commitPdf', { id: 'note1', name: '회의/노트', key: 'p-note1-1', parts: 1, size: 14 });
+  assert.equal(r1.ok, true);
+  assert.deepEqual(drive.pdfNames(), ['회의_노트 (note1).pdf']);
+  assert.deepEqual(drive.names().filter((n) => n.startsWith('blob-p-')), []);
+  // 이름 바뀐 뒤 재업로드 시 이전 PDF 덮어쓰기(휴지통)
+  const pdf2 = Buffer.from('%PDF-1.7 second').toString('base64');
+  assert.equal(call('put', { key: 'p-note1-2', part: 0, data: pdf2 }).ok, true);
+  assert.equal(call('commitPdf', { id: 'note1', name: '수정된 노트', key: 'p-note1-2', parts: 1, size: 15 }).ok, true);
+  assert.deepEqual(drive.pdfNames(), ['수정된 노트 (note1).pdf']);
+});
