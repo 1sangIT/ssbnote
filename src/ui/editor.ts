@@ -682,6 +682,10 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     const on = !app.classList.contains('focus');
     app.classList.toggle('focus', on);
     app.classList.remove('tools-open', 'index-open');
+    // iPadOS/iOS Safari와 PWA 단독 모드에서는 requestFullscreen()이 두 손가락 핀치 확대를 가로채므로 CSS 전체보기만 사용한다
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    if (isIos || isStandalone) return;
     if (on) { void document.documentElement.requestFullscreen?.().catch(() => {}); }
     else if (document.fullscreenElement) void document.exitFullscreen();
   }
