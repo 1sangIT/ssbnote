@@ -533,7 +533,8 @@ export class Stage {
       }
       this.arbiter.config.penOnly = !!settings.penOnly;
       this.arbiter.config.palmSize = settings.palmSize;
-      try { el.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 등에서는 불가 */ }
+      // iPadOS Safari에서 touch 포인터에 setPointerCapture를 걸면 두 손가락 멀티터치 핀치가 깨질 수 있으므로 mouse/pen에만 적용한다
+      if (i.type !== 'touch') { try { el.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 등에서는 불가 */ } }
       const actions = this.arbiter.down(i, this.wantsDraw(e, i));
       this.apply(actions, e, i);
       this.cb.inspect?.(e, actions);
@@ -572,8 +573,9 @@ export class Stage {
       if (e.ctrlKey || e.metaKey) this.zoomBy(Math.exp(-e.deltaY * 0.004), e.clientX - r.left, e.clientY - r.top);
       else { this.fitted = false; this.applyView({ ...this.view, tx: this.view.tx - e.deltaX, ty: this.view.ty - e.deltaY }); }
     }, false);
-    // iOS Safari: 스크롤·확대·Scribble·길게 누르기 메뉴 억제
+    // iOS/iPadOS Safari: 스크롤·브라우저 자체 핀치 확대·Scribble·길게 누르기 메뉴 억제
     for (const type of ['touchstart', 'touchmove', 'touchend'] as const) on(type, (e) => { if (!inEditor(e) && e.cancelable) e.preventDefault(); }, false);
+    for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => { if (!inEditor(e) && e.cancelable) e.preventDefault(); }, { signal, passive: false });
     on('contextmenu', (e) => { if (!inEditor(e)) e.preventDefault(); }, false);
     on('dblclick', (e) => {
       if (inEditor(e) || this.mode !== 'edit') return;
