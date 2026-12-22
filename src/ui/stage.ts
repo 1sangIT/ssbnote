@@ -407,6 +407,7 @@ export class Stage {
         this.cb.draft?.(!area.value.trim() ? others : e.isNew ? [...others, next] : this.page.objects.map((x) => (x.id === e.id ? next : x)));
       }, 800);
     });
+    area.setAttribute('inputmode', 'text');
     area.addEventListener('keydown', (e) => { if (e.key === 'Escape') area.blur(); e.stopPropagation(); });
     area.addEventListener('blur', () => this.finishText());
     this.editing = { id: o.id, area, original: o, isNew };
@@ -574,7 +575,18 @@ export class Stage {
       else { this.fitted = false; this.applyView({ ...this.view, tx: this.view.tx - e.deltaX, ty: this.view.ty - e.deltaY }); }
     }, false);
     // iOS/iPadOS Safari: 스크롤·브라우저 자체 핀치 확대·Scribble·길게 누르기 메뉴 억제
-    for (const type of ['touchstart', 'touchmove', 'touchend'] as const) on(type, (e) => { if (!inEditor(e) && e.cancelable) e.preventDefault(); }, false);
+    // 단, 텍스트 편집 상자가 방금 열렸을 때는 touchend에서 preventDefault를 막지 않고 focus()를 호출해야 가상 키보드가 올라온다
+    for (const type of ['touchstart', 'touchmove'] as const) on(type, (e) => { if (!inEditor(e) && e.cancelable) e.preventDefault(); }, false);
+    on('touchend', (e) => {
+      if (this.editing) {
+        this.editing.area.focus({ preventScroll: true });
+        return;
+      }
+      if (!inEditor(e) && e.cancelable) e.preventDefault();
+    }, false);
+    on('click', () => {
+      if (this.editing && document.activeElement !== this.editing.area) this.editing.area.focus({ preventScroll: true });
+    });
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => { if (!inEditor(e) && e.cancelable) e.preventDefault(); }, { signal, passive: false });
     on('contextmenu', (e) => { if (!inEditor(e)) e.preventDefault(); }, false);
     on('dblclick', (e) => {
