@@ -2,7 +2,7 @@ import { getAsset } from '../core/db';
 import { uid, type LinkObject, type Page, type PageContent, type PageObject, type Stroke, type TextObject } from '../core/model';
 import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter';
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
-import { drawStroke, drawStrokes, erase, isNearlyStraight, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
+import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
 import { drawPaper, ruledTextBox } from '../render/paper';
 import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { clampView, fitView, recenter, toPage, toScreen, zoomAt, type View } from '../render/view';
@@ -233,6 +233,8 @@ export class Stage {
     const ctx = this.ctx2d(c);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     const { scale, tx, ty } = this.view;
     ctx.setTransform(scale * this.dpr, 0, 0, scale * this.dpr, tx * this.dpr, ty * this.dpr);
     return ctx;
@@ -695,7 +697,7 @@ export class Stage {
     }
     this.invalidate('live');
   }
-  /** 끝에서 잠시 멈추면 거의 곧은 획을 직선으로 바꾼다 */
+  /** 끝에서 잠시 멈추면 직선·원/타원·사각형·삼각형으로 자동 보정한다 */
   private armHold(): void {
     const op = this.op;
     if (op?.type !== 'ink') return;
@@ -703,9 +705,11 @@ export class Stage {
     if (!settings.holdStraight || op.straight) return;
     op.hold = setTimeout(() => {
       const pts = op.stroke.points;
-      if (this.op !== op || !isNearlyStraight(pts, 40 / this.view.scale)) return;
+      if (this.op !== op) return;
+      const snapped = detectShapePoints(pts, 40 / this.view.scale);
+      if (!snapped) return;
       op.straight = true;
-      op.stroke.points = linePoints(pts[0], pts[1], pts[pts.length - 3], pts[pts.length - 2]);
+      op.stroke.points = snapped;
       op.stroke.pressure = true;
       this.invalidate('live');
     }, 600);
