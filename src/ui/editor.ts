@@ -91,7 +91,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   }
   const zoomLabel = button('100%', () => { if (viewFree()) stage.fit(); }, { title: '화면에 맞춤' });
   const prevBtn = button('‹ 이전', () => go(index - 1));
-  const nextBtn = button('다음 ›', () => go(index + 1));
+  const nextOrAdd = () => { if (index === pages.length - 1) void newPageAfterLast(true); else go(index + 1); };
+  const nextBtn = button('다음 ›', nextOrAdd);
   const searchPanel = h('div', { class: 'search-panel', hidden: true });
   // 넓게 보기에서만 쓰는 작은 막대. 위·아래 막대를 모두 감추고 꼭 필요한 것만 남긴다
   const focusTool = button('펜', () => app.classList.toggle('tools-open'), { title: '도구 열기·닫기' });
@@ -100,7 +101,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   const focusUndo = button('↶', () => undo(), { class: 'icon', 'aria-label': '되돌리기' });
   const focusPage = button('', () => void gotoDialog(), { class: 'focus-page', title: '페이지 이동' });
   const focusPrev = button('‹', () => go(index - 1), { class: 'icon', 'aria-label': '앞 쪽' });
-  const focusNext = button('›', () => go(index + 1), { class: 'icon', 'aria-label': '뒤 쪽' });
+  const focusNext = button('›', nextOrAdd, { class: 'icon', 'aria-label': '뒤 쪽' });
   let wide = false;
   const focusFit = button('폭', () => { if (!viewFree()) return; wide = !wide; if (wide) stage.fitWidth(); else stage.fit(); focusFit.textContent = wide ? '쪽' : '폭'; }, { class: 'icon', title: '폭 맞춤 / 한 쪽 보기' });
   const focusFold = button('»', () => foldFocusBar(), { class: 'icon focus-fold', 'aria-label': '막대 접기' });
@@ -194,9 +195,12 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     pageLabel.textContent = `${index + 1} / ${pages.length}`;
     focusPage.textContent = `${index + 1}/${pages.length}`;
     focusPrev.disabled = index === 0;
-    focusNext.disabled = index === pages.length - 1;
+    const atLast = !readonly && index === pages.length - 1;
+    focusNext.disabled = readonly && index === pages.length - 1;
+    focusNext.title = atLast ? '새 페이지 추가' : '뒤 쪽';
     prevBtn.disabled = index === 0;
-    nextBtn.disabled = index === pages.length - 1;
+    nextBtn.disabled = readonly && index === pages.length - 1;
+    nextBtn.textContent = atLast ? '새 쪽 +' : '다음 ›';
     markBtn.textContent = p.bookmarked ? '★' : '☆';
     const pTags = p.tags ?? [];
     tagBtn.textContent = pTags.length ? `🏷 #${pTags[0]}${pTags.length > 1 ? ` +${pTags.length - 1}` : ''}` : '🏷 태그';
@@ -438,16 +442,32 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   const insertPage = (p: Page, after = index) => structural(() => { pages.splice(after + 1, 0, p); return { put: [p], at: after + 1 }; });
   async function addPageDialog() {
     if (readonly) return;
+    const outlineName = h('input', { type: 'text', placeholder: '비워두면 개요 없이 추가', autocomplete: 'off' });
+    const level = h('select', {}, ...['기본', '한 단계 들여쓰기 (하위)', '두 단계 들여쓰기', '세 단계 들여쓰기'].map((label, n) => h('option', { value: String(n) }, label)));
     const fields = presetFields(notebook.defaultPaper);
-    const ok = await modal('새 페이지', fields.nodes, [{ label: '취소', value: '' }, { label: '추가', value: 'ok', primary: true }]).result;
-    if (ok) { const p = newPage(notebook.id, fields.value); p.section = page().section; await insertPage(p); }
+    const ok = await modal('새 페이지', [
+      h('label', { class: 'field' }, '개요 이름 (선택)', outlineName),
+      h('label', { class: 'field' }, '개요 들여쓰기', level),
+      ...fields.nodes,
+    ], [{ label: '취소', value: '' }, { label: '추가', value: 'ok', primary: true }]).result;
+    if (ok) {
+      const p = newPage(notebook.id, fields.value);
+      p.section = page().section;
+      const t = outlineName.value.trim();
+      if (t) {
+        p.title = t;
+        const lv = Number(level.value) || 0;
+        if (lv) p.level = lv;
+      }
+      await insertPage(p);
+    }
   }
-  /** 마지막 쪽에서 옆으로 밀면 새 쪽을 만든다. 빈 쪽 뒤에는 만들지 않아 실수로 쪽이 쌓이지 않게 한다 */
+  /** 마지막 쪽에서 옆으로 밀거나 › 버튼을 누르면 새 쪽을 만든다. 스와이프는 빈 쪽 뒤 실수를 막는다 */
   let creating = false;
-  async function newPageAfterLast() {
-    if (readonly || mode === 'read' || creating) return;
+  async function newPageAfterLast(explicit = false) {
+    if (readonly || (!explicit && mode === 'read') || creating) return;
     const cur = page();
-    if (!cur.pdf && !cur.strokes.length && !cur.objects.length) return toast('마지막 쪽이 비어 있습니다. 내용을 쓴 뒤 밀면 새 쪽이 만들어집니다.');
+    if (!explicit && !cur.pdf && !cur.strokes.length && !cur.objects.length) return toast('마지막 쪽이 비어 있습니다. 내용을 쓴 뒤 밀면 새 쪽이 만들어집니다.');
     creating = true;
     try {
       const np = newPage(notebook.id, notebook.defaultPaper);
