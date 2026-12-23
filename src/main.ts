@@ -5,6 +5,7 @@ import { openEditor } from './ui/editor';
 import { openLab } from './ui/lab';
 import { openLibrary } from './ui/library';
 import { saveSettings } from './ui/settings';
+import { registerUpdater } from './ui/updater';
 
 const root = document.getElementById('app')!;
 
@@ -32,35 +33,9 @@ function route() {
   });
 }
 
-async function registerServiceWorker() {
-  if (!import.meta.env.PROD || !('serviceWorker' in navigator) || !window.isSecureContext) return;
-  let updating = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating) location.reload(); });
-  const reg = await navigator.serviceWorker.register('./sw.js');
-  const offer = (worker: ServiceWorker) => toast('새 버전이 준비되었습니다.', {
-    label: '저장 후 업데이트',
-    run: () => void (async () => {
-      const pending: Promise<boolean>[] = [];
-      window.dispatchEvent(new CustomEvent('tour-note:flush', { detail: pending }));
-      if ((await Promise.all(pending)).some((ok) => !ok)) return toast('저장에 실패해 업데이트를 미룹니다.');
-      updating = true;
-      worker.postMessage('skipWaiting');
-    })(),
-  }, 20000);
-  if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
-  reg.addEventListener('updatefound', () => {
-    const w = reg.installing;
-    w?.addEventListener('statechange', () => {
-      if (w.state !== 'installed') return;
-      if (navigator.serviceWorker.controller) offer(w);
-      else toast('오프라인 사용 준비가 완료되었습니다.');
-    });
-  });
-}
-
 saveSettings({});
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 await loadFont();
 window.addEventListener('hashchange', route);
 route();
-registerServiceWorker().catch((e) => console.warn('서비스 워커 등록 실패', e));
+registerUpdater().catch((e) => console.warn('서비스 워커 등록 실패', e));

@@ -5,6 +5,7 @@ import { backupFlow, formatSize, importPdfFlow, restoreFlow } from './files';
 import { presetFields } from './paperDialog';
 import { settingsDialog } from './settingsDialog';
 import { syncDialog } from './syncDialog';
+import { APP_VERSION, checkForUpdate } from './updater';
 
 const when = (t?: number) => (t ? new Date(t).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }) : '없음');
 
@@ -94,7 +95,9 @@ export async function openLibrary(root: HTMLElement): Promise<{ close: () => Pro
   }
 
   root.replaceChildren(h('div', { class: 'library' },
-    h('header', { class: 'topbar' }, h('h1', {}, 'SSBNOTE'), button('설정', () => void settingsDialog())),
+    h('header', { class: 'topbar' },
+      h('h1', {}, 'SSBNOTE ', h('span', { class: 'app-ver' }, APP_VERSION)),
+      h('span', { class: 'row' }, button('업데이트', () => void checkForUpdate()), button('설정', () => void settingsDialog()))),
     h('div', { class: 'actions' },
       button('+ 새 노트북', () => void create(), { class: 'primary' }),
       button('PDF 가져오기', () => void run(async () => { const r = await importPdfFlow(); if (r) location.hash = `#/n/${r.notebook.id}`; }, 'PDF를 가져오지 못했습니다')),

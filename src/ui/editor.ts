@@ -15,6 +15,7 @@ import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings,
 import { settingsDialog } from './settingsDialog';
 import { Sidebar } from './sidebar';
 import { Stage } from './stage';
+import { APP_VERSION, checkForUpdate } from './updater';
 
 export async function openEditor(root: HTMLElement, notebookId: string): Promise<{ close: () => Promise<void> }> {
   const loaded = await getNotebook(notebookId);
@@ -743,6 +744,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       { label: 'PDF 내보내기', run: () => void exportDialog() },
       { label: '이 노트북 백업', run: () => void run(async () => { stage.endInteraction(); if (!(await flush())) throw new Error('저장되지 않은 변경이 있습니다.'); await backupFlow([notebook.id], notebook.name); const n = await getNotebook(notebook.id); notebook.lastBackupAt = n?.lastBackupAt; }, '백업에 실패했습니다') },
       { label: '설정 (펜·손바닥·E-Ink)', run: () => void settingsDialog().then(() => { stage.invalidate('bg', 'ink', 'live'); renderToolbar(); }) },
+      { label: `업데이트 확인 (${APP_VERSION})`, run: () => void checkForUpdate() },
     ]);
   }
 

@@ -31,8 +31,15 @@ function serviceWorker(): Plugin {
   };
 }
 
+const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version?: string };
+const now = new Date();
+const pad = (n: number) => String(n).padStart(2, '0');
+const buildTag = `${pad(now.getMonth() + 1)}.${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+const appVersion = `v${pkg.version ?? '1.0.0'} (${buildTag})`;
+
 export default defineConfig({
   base: './',
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   plugins: [serviceWorker()],
   build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
 });
