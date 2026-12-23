@@ -67,8 +67,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   };
 
   // ---------- 화면 ----------
-  const title = button(notebook.name, () => showPageProps(), { class: 'nb-title', title: '페이지 속성' });
-  const tagBtn = button('🏷 태그', () => void showPageProps(), { class: 'tag-btn', title: '이 페이지의 태그(제목·목차 위치) 붙이기' });
+  const title = button(notebook.name, () => showPageProps(), { class: 'nb-title', title: '페이지 속성 (개요·목차)' });
+  const tagBtn = button('🏷 태그', () => void tagDialog(), { class: 'tag-btn', title: '이 페이지의 키워드 태그 관리' });
   const markBtn = button('☆', () => toggleBookmark(), { class: 'icon', 'aria-label': '북마크' });
   const sideEl = h('aside', { class: 'sidebar' });
   const stageEl = h('div', {});
@@ -165,6 +165,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     addOutline: () => void outlineDialog(),
     editOutline: (i) => void outlineDialog(i),
     renameSection: (path) => void renameSection(path),
+    editTags: () => void tagDialog(),
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);
 
@@ -196,8 +197,9 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     prevBtn.disabled = index === 0;
     nextBtn.disabled = index === pages.length - 1;
     markBtn.textContent = p.bookmarked ? '★' : '☆';
-    tagBtn.textContent = `🏷 ${p.section ? p.section.split('/').pop() : '태그'}`;
-    tagBtn.classList.toggle('has-tag', !!p.section);
+    const pTags = p.tags ?? [];
+    tagBtn.textContent = pTags.length ? `🏷 #${pTags[0]}${pTags.length > 1 ? ` +${pTags.length - 1}` : ''}` : '🏷 태그';
+    tagBtn.classList.toggle('has-tag', pTags.length > 0);
     markBtn.setAttribute('aria-pressed', String(p.bookmarked));
     title.textContent = notebook.name + (p.title ? ` · ${p.title}` : '');
     sidebar.update(pages, index, reveal);
@@ -275,6 +277,49 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     });
     focusUndo.disabled = mode === 'read' || !histories.get(page().id)?.canUndo;
   }
+  let selbarPos: { left: number; top: number } | null = null;
+  const applySelbarPos = () => {
+    if (!selbarPos) {
+      selbar.classList.remove('floating');
+      selbar.style.left = '';
+      selbar.style.top = '';
+      return;
+    }
+    selbar.classList.add('floating');
+    selbar.style.left = `${selbarPos.left}px`;
+    selbar.style.top = `${selbarPos.top}px`;
+  };
+  const makeSelbarDrag = () => {
+    const grip = h('span', { class: 'selbar-drag', title: '끌어서 이동 (더블클릭으로 원래 위치)', 'aria-label': '도구 막대 이동' }, '⠿');
+    let drag: { id: number; sx: number; sy: number; ox: number; oy: number } | null = null;
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const wrap = selbar.parentElement;
+      if (!wrap) return;
+      const wr = wrap.getBoundingClientRect();
+      const sr = selbar.getBoundingClientRect();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: sr.left - wr.left, oy: sr.top - wr.top };
+      try { grip.setPointerCapture(e.pointerId); } catch {}
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const wrap = selbar.parentElement;
+      if (!wrap) return;
+      const maxX = Math.max(4, wrap.clientWidth - selbar.offsetWidth - 4);
+      const maxY = Math.max(4, wrap.clientHeight - selbar.offsetHeight - 4);
+      selbarPos = {
+        left: Math.max(4, Math.min(maxX, Math.round(drag.ox + (e.clientX - drag.sx)))),
+        top: Math.max(4, Math.min(maxY, Math.round(drag.oy + (e.clientY - drag.sy)))),
+      };
+      applySelbarPos();
+    });
+    const end = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) drag = null; };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', () => { selbarPos = null; applySelbarPos(); });
+    return grip;
+  };
   function renderSelbar() {
     const buttons: HTMLElement[] = [];
     const o = stage.mode === 'edit' ? stage.currentObject() : undefined;
@@ -291,8 +336,10 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         button('복제', () => stage.duplicateSelection()), button('맨 앞', () => stage.reorderSelected(true)), button('맨 뒤', () => stage.reorderSelected(false)),
         button('삭제', () => stage.deleteSelection(), { class: 'danger', disabled: o.locked }));
     }
-    selbar.replaceChildren(...buttons);
+    if (buttons.length) selbar.replaceChildren(makeSelbarDrag(), ...buttons);
+    else selbar.replaceChildren();
     selbar.hidden = !buttons.length || readonly;
+    applySelbarPos();
   }
 
   // ---------- 객체 삽입 ----------
@@ -489,8 +536,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     const sections = [...new Set(pages.map((x) => x.section).filter(Boolean))];
     const section = h('input', { type: 'text', value: p.section, list: 'sections', placeholder: '예: 1홀/A전자' });
     const end = h('input', { type: 'number', min: i + 1, max: pages.length, value: String(i + 1) });
-    const ok = await modal('페이지 속성', [h('label', { class: 'field' }, '제목', name), h('label', { class: 'field' }, '태그 = 목차 위치 ( / 로 하위 단계)', section),
-      h('datalist', { id: 'sections' }, ...sections.map((s) => h('option', { value: s }))), h('label', { class: 'field' }, '이 목차 위치를 몇 쪽까지 적용', end)],
+    const ok = await modal('페이지 속성 (개요·목차)', [h('label', { class: 'field' }, '개요 제목', name), h('label', { class: 'field' }, '목차 묶음 ( / 로 하위 단계)', section),
+      h('datalist', { id: 'sections' }, ...sections.map((s) => h('option', { value: s }))), h('label', { class: 'field' }, '이 목차 묶음을 몇 쪽까지 적용', end)],
       [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result;
     if (!ok) return;
     const last = Math.max(i, Math.min(pages.length - 1, Number(end.value) - 1 || i));
@@ -500,6 +547,48 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       target.section = section.value.trim();
       if (target !== p) { target.updatedAt = Date.now(); pageSaver.mark(target); }
     }
+    p.updatedAt = Date.now();
+    pageSaver.mark(p);
+    notebook.updatedAt = p.updatedAt;
+    touchBook();
+    refreshUi();
+  }
+  /** 현재 페이지의 키워드 태그를 편집한다 (개요·목차와 완전 분리) */
+  async function tagDialog(i = index) {
+    if (readonly) return;
+    const p = pages[i];
+    if (!p) return;
+    const cur = new Set<string>(p.tags ?? []);
+    const all = [...new Set(pages.flatMap((x) => x.tags ?? []))].sort((a, b) => a.localeCompare(b, 'ko'));
+    const input = h('input', { type: 'text', placeholder: '새 태그 입력 (쉼표나 엔터로 추가)', autocomplete: 'off' });
+    const currentBox = h('div', { class: 'tag-chips' });
+    const poolBox = h('div', { class: 'tag-chips' });
+    const norm = (s: string) => s.replace(/^#+/, '').trim().slice(0, 40);
+    const addFromInput = () => {
+      const parts = input.value.split(/[,\n]/).map(norm).filter(Boolean);
+      if (!parts.length) return;
+      for (const t of parts) { cur.add(t); if (!all.includes(t)) all.push(t); }
+      input.value = '';
+      redraw();
+    };
+    const redraw = () => {
+      currentBox.replaceChildren(...(cur.size
+        ? [...cur].map((t) => button(`#${t} ✕`, () => { cur.delete(t); redraw(); }, { class: 'tag-chip', 'aria-pressed': 'true' }))
+        : [h('span', { class: 'muted' }, '아직 붙은 태그가 없습니다.')]));
+      poolBox.replaceChildren(...all.map((t) =>
+        button(`#${t}`, () => { if (cur.has(t)) cur.delete(t); else cur.add(t); redraw(); }, { class: 'tag-chip', 'aria-pressed': String(cur.has(t)) })));
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addFromInput(); } });
+    redraw();
+    const ok = await modal(`${i + 1}쪽 태그`, [
+      h('div', { class: 'row' }, input, button('추가', addFromInput)),
+      h('div', { class: 'field' }, '붙은 태그 (누르면 제거)', currentBox),
+      ...(all.length ? [h('div', { class: 'field' }, '이 노트북의 태그 (눌러서 선택)', poolBox)] : []),
+    ], [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result;
+    if (!ok || !pages.includes(p)) return;
+    addFromInput();
+    const next = [...cur];
+    if (next.length) p.tags = next; else delete p.tags;
     p.updatedAt = Date.now();
     pageSaver.mark(p);
     notebook.updatedAt = p.updatedAt;

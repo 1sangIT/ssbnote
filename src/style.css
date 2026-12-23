@@ -91,7 +91,15 @@ button.icon { min-width: 36px; padding: 6px; }
 .obj-image img { width: 100%; height: 100%; display: block; }
 .obj-link { border: .8px solid var(--accent); color: var(--accent); font-size: 12px; display: flex; align-items: center; padding: 0 6px; overflow: hidden; white-space: nowrap; }
 .text-editor { position: absolute; pointer-events: auto; border: 0; outline: 1px dashed var(--accent); background: #fffffff0; resize: none; overflow: hidden; line-height: 1.35; font-family: inherit; touch-action: auto; white-space: pre-wrap; word-break: break-all; }
-.selbar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px; width: max-content; max-width: calc(100% - 16px); z-index: 2; }
+.selbar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px; width: max-content; max-width: calc(100% - 16px); z-index: 4; box-shadow: 0 3px 12px #0002; }
+.selbar.floating { bottom: auto; transform: none; }
+.selbar-drag { cursor: grab; touch-action: none; user-select: none; padding: 4px 6px; color: var(--muted); font-size: 16px; line-height: 1; display: inline-flex; align-items: center; }
+.selbar-drag:active { cursor: grabbing; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+.tag-chip { min-height: 28px; padding: 3px 9px; border-radius: 999px; font-size: 12px; }
+.tag-chip[aria-pressed='true'] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.tag-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.tag-badge { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; }
 .pager { display: flex; align-items: center; gap: 5px; padding: 5px 8px; padding-bottom: max(5px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); flex-wrap: wrap; }
 .spacer-x { flex: 1; }
 .page-label { min-width: 82px; }

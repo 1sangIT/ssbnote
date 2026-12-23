@@ -44,6 +44,8 @@ export interface Page extends PageContent {
   bookmarked: boolean;
   /** 개요에서 들여쓰는 단계(0=기본, 1~3). 제목이 있을 때만 쓴다 */
   level?: number;
+  /** 페이지 키워드 태그 (개요와 별개) */
+  tags?: string[];
   pdf?: { assetId: string; pageIndex: number };
   pdfText: string;
   updatedAt: number;

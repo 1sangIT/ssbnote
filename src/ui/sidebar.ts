@@ -10,16 +10,19 @@ export interface SidebarCallbacks {
   addOutline: () => void;
   /** 개요의 쪽 이름을 고친다 */
   editOutline: (index: number) => void;
-  /** 묶음 제목(태그) 이름을 고친다. 전체 경로를 넘긴다 */
+  /** 묶음 제목 이름을 고친다. 전체 경로를 넘긴다 */
   renameSection: (path: string) => void;
+  /** 현재 쪽의 태그를 편집한다 */
+  editTags: () => void;
   pageMenu: (index: number) => void;
 }
 const ITEM = 156;
-type Tab = 'thumbs' | 'toc' | 'marks';
+type Tab = 'thumbs' | 'toc' | 'tags' | 'marks';
 
-/** 썸네일(가상 목록·지연 생성) / 목차 / 북마크 */
+/** 썸네일(가상 목록·지연 생성) / 개요 / 태그 / 북마크 */
 export class Sidebar {
   private tab: Tab = 'thumbs';
+  private activeTag: string | null = null;
   private list = h('div', { class: 'side-list' });
   private tabs = h('div', { class: 'side-tabs', role: 'tablist' });
   private pages: Page[] = [];
@@ -35,7 +38,7 @@ export class Sidebar {
   private addBtn: HTMLButtonElement;
 
   constructor(host: HTMLElement, private cb: SidebarCallbacks, private readonly: () => boolean) {
-    this.addBtn = button('+ 페이지', () => (this.tab === 'toc' ? cb.addOutline() : cb.add()), { class: 'add-page' });
+    this.addBtn = button('+ 페이지', () => (this.tab === 'toc' ? cb.addOutline() : this.tab === 'tags' ? cb.editTags() : cb.add()), { class: 'add-page' });
     host.replaceChildren(this.tabs, this.list, this.addBtn);
     this.list.addEventListener('scroll', () => { if (this.tab === 'thumbs') this.renderThumbs(); }, { passive: true });
   }
@@ -61,10 +64,10 @@ export class Sidebar {
     } else this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
   }
   private render(): void {
-    this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '개요'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
+    this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '개요'], ['tags', '태그'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
       button(label, () => { this.tab = id; this.list.scrollTop = 0; this.render(); this.reveal(); }, { role: 'tab', 'aria-selected': String(this.tab === id) })));
-    this.addBtn.textContent = this.tab === 'toc' ? '+ 개요 추가' : '+ 페이지';
-    this.addBtn.hidden = this.tab === 'marks';
+    this.addBtn.textContent = this.tab === 'toc' ? '+ 개요 추가' : this.tab === 'tags' ? '+ 이 쪽에 태그' : '+ 페이지';
+    this.addBtn.hidden = this.tab === 'marks' || (this.tab === 'tags' && this.readonly());
     if (this.tab === 'thumbs') return this.renderThumbs();
     this.visible.clear();
     const rows: HTMLElement[] = [];
@@ -77,6 +80,29 @@ export class Sidebar {
     if (this.tab === 'marks') {
       this.pages.forEach((p, i) => { if (p.bookmarked) rows.push(row(p.title || `${i + 1}쪽`, i, 0)); });
       if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '북마크한 페이지가 없습니다. 상단의 ☆ 버튼으로 추가하세요.'));
+    } else if (this.tab === 'tags') {
+      const counts = new Map<string, number>();
+      for (const p of this.pages) for (const t of p.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
+      if (this.activeTag && !counts.has(this.activeTag)) this.activeTag = null;
+      const allTags = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+      if (allTags.length) {
+        rows.push(h('div', { class: 'tag-chips' },
+          button(`전체 (${this.pages.filter((p) => (p.tags?.length ?? 0) > 0).length})`, () => { this.activeTag = null; this.render(); }, { class: 'tag-chip', 'aria-pressed': String(this.activeTag === null) }),
+          ...allTags.map(([t, cnt]) => button(`#${t} (${cnt})`, () => { this.activeTag = this.activeTag === t ? null : t; this.render(); }, { class: 'tag-chip', 'aria-pressed': String(this.activeTag === t) }))));
+        this.pages.forEach((p, i) => {
+          const tags = p.tags ?? [];
+          if (!tags.length || (this.activeTag && !tags.includes(this.activeTag))) return;
+          const b = button('', () => this.cb.open(i), { class: `toc-row${i === this.current ? ' current' : ''}` });
+          b.append(
+            h('span', { class: 'toc-title' },
+              h('div', {}, outlineTitle(p) || p.title || `${i + 1}쪽`),
+              h('div', { class: 'tag-badges' }, ...tags.map((t) => h('span', { class: 'tag-badge' }, `#${t}`)))),
+            h('span', { class: 'toc-num' }, String(i + 1)));
+          rows.push(b);
+        });
+      } else {
+        rows.push(h('p', { class: 'muted pad' }, '태그가 붙은 페이지가 없습니다. 상단 "🏷 태그" 버튼이나 아래 "+ 이 쪽에 태그"로 키워드 태그를 붙여 보세요.'));
+      }
     } else {
       // 개요 = 이름을 붙인 쪽. 같은 단계 이름(태그)은 묶음 제목으로 한 번만 보여 준다
       let path: string[] = [];
