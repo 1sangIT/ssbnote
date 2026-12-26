@@ -362,7 +362,7 @@ export class Stage {
   private styleObject(el: HTMLElement, o: PageObject): void {
     Object.assign(el.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px` });
     if (o.type === 'text') {
-      Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color });
+      Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '' });
       el.replaceChildren(...layoutText(o).lines.map((line) => h('div', {}, line || ' ')));
     }
   }
@@ -393,7 +393,7 @@ export class Stage {
     this.finishText();
     const area = h('textarea', { class: 'text-editor', spellcheck: 'false', 'aria-label': '텍스트 상자' });
     area.value = o.text;
-    Object.assign(area.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, fontSize: `${o.fontSize}px`, color: o.color, padding: `${TEXT_PAD}px` });
+    Object.assign(area.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '', padding: `${TEXT_PAD}px` });
     const grow = () => { area.style.height = `${Math.max(layoutText({ ...o, text: area.value }).height, area.scrollHeight)}px`; };
     area.addEventListener('input', () => {
       area.style.height = '0'; grow();

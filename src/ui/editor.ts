@@ -332,6 +332,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         button('복제', () => stage.duplicateSelection()), button('삭제', () => stage.deleteSelection(), { class: 'danger' }));
     } else if (o) {
       if (o.type === 'text') buttons.push(button('글 편집', () => stage.editText(o)),
+        button('B', () => stage.updateSelected({ bold: !o.bold } as Partial<TextObject>), { style: 'font-weight:700', 'aria-pressed': String(!!o.bold), 'aria-label': '굵게', title: '굵게 (Bold)' }),
         button('A−', () => stage.updateSelected({ fontSize: Math.max(6, o.fontSize - 2) } as Partial<TextObject>)),
         button('A+', () => stage.updateSelected({ fontSize: Math.min(96, o.fontSize + 2) } as Partial<TextObject>)),
         ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<TextObject>), { class: 'swatch', style: `--c:${c}`, 'aria-label': n })));

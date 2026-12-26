@@ -7,11 +7,14 @@ import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutText } from './text';
 
 export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): void {
   ctx.save();
-  ctx.font = `${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
+  ctx.font = `${o.bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
   ctx.fillStyle = o.color;
   ctx.textBaseline = 'alphabetic';
   layoutText(o).lines.forEach((line, n) => {
-    ctx.fillText(line, o.x + TEXT_PAD, o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16));
+    const x = o.x + TEXT_PAD;
+    const y = o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16);
+    ctx.fillText(line, x, y);
+    if (o.bold) ctx.fillText(line, x + Math.max(0.3, o.fontSize * 0.025), y);
   });
   ctx.restore();
 }

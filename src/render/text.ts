@@ -28,11 +28,11 @@ export function wrapText(text: string, maxWidth: number, measure: (s: string) =>
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
-export function measurer(fontSize: number): (s: string) => number {
+export function measurer(fontSize: number, bold = false): (s: string) => number {
   measureCtx ??= document.createElement('canvas').getContext('2d')!;
-  return (s) => { measureCtx!.font = `100px ${FONT_FAMILY}, sans-serif`; return (measureCtx!.measureText(s).width * fontSize) / 100; };
+  return (s) => { measureCtx!.font = `${bold ? '700 ' : ''}100px ${FONT_FAMILY}, sans-serif`; return (measureCtx!.measureText(s).width * fontSize) / 100; };
 }
-export function layoutText(o: TextObject, measure = measurer(o.fontSize)): { lines: string[]; height: number } {
+export function layoutText(o: TextObject, measure = measurer(o.fontSize, !!o.bold)): { lines: string[]; height: number } {
   const lines = wrapText(o.text, Math.max(o.fontSize, o.w - TEXT_PAD * 2), measure);
   return { lines, height: lines.length * o.fontSize * LINE_HEIGHT + TEXT_PAD * 2 };
 }

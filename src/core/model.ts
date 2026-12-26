@@ -21,7 +21,7 @@ export interface Stroke {
 }
 
 interface BaseObject { id: string; x: number; y: number; w: number; h: number; locked?: boolean }
-export interface TextObject extends BaseObject { type: 'text'; text: string; fontSize: number; color: string }
+export interface TextObject extends BaseObject { type: 'text'; text: string; fontSize: number; color: string; bold?: boolean }
 export interface ImageObject extends BaseObject { type: 'image'; assetId: string }
 export interface LinkObject extends BaseObject { type: 'link'; label: string; url?: string; pageId?: string }
 export type PageObject = TextObject | ImageObject | LinkObject;

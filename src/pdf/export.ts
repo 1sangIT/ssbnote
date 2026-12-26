@@ -108,7 +108,10 @@ export async function exportPdf(pages: Page[], env: ExportEnv, onProgress: (done
         lines.forEach((line, n) => {
           // 화면(textBaseline)과 같은 기준선: 줄 상자 중앙에 Noto Sans(ascender 1.16, descender 0.288)를 배치
           const baseline = o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16);
-          if (line) page.drawText(line, { x: o.x + TEXT_PAD, y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+          if (line) {
+            page.drawText(line, { x: o.x + TEXT_PAD, y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+            if (o.bold) page.drawText(line, { x: o.x + TEXT_PAD + Math.max(0.3, o.fontSize * 0.025), y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+          }
         });
       } else await drawLink(page, o, H);
     }
