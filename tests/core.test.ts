@@ -103,10 +103,10 @@ describe('페이지 데이터', () => {
     h.undo(b); h.push(a);
     expect(h.canRedo).toBe(false);
   });
-  it('종이 5종: 리갈패드는 노란색과 좌측 여백선', () => {
+  it('종이 5종: 리갈패드는 선택한 색상과 좌측 여백선', () => {
     for (const t of ['blank', 'lined', 'grid', 'dot', 'legal'] as const) expect(paperSpec({ template: t, color: 'white' }, 595, 842)).toBeTruthy();
     const legal = paperSpec({ template: 'legal', color: 'white' }, 595, 842);
-    expect(legal.fill).toBe('#fff3a8');
+    expect(legal.fill).toBe('#ffffff');
     expect(legal.lines.some((l) => l.x1 === 62 && l.x2 === 62)).toBe(true);
   });
 });

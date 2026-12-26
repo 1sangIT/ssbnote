@@ -13,7 +13,7 @@ export function presetFields(preset: PaperPreset, onchange: () => void = () => {
     h('label', { class: 'field' }, label, select(options, value[key], (v) => { value[key] = v; onchange(); }));
   const nodes = [
     field<'template'>('종이', 'template', entries<PaperTemplate>(TEMPLATE_NAMES)),
-    field<'color'>('색상 (리갈패드는 노란색 고정)', 'color', entries<PaperColor>(COLOR_NAMES)),
+    field<'color'>('색상', 'color', entries<PaperColor>(COLOR_NAMES)),
     field<'size'>('크기', 'size', SIZES),
     field<'orientation'>('방향', 'orientation', ORIENT),
   ];

@@ -7,9 +7,9 @@ export const COLOR_NAMES: Record<PaperColor, string> = { white: '흰색', ivory:
 export interface Line { x1: number; y1: number; x2: number; y2: number; color: string; width: number }
 export interface PaperSpec { fill: string; lines: Line[]; dots: { x: number; y: number }[]; dotColor: string; dotRadius: number }
 
-/** 화면과 PDF 출력이 공유하는 종이 정의. 리갈패드는 항상 노란색이다. */
+/** 화면과 PDF 출력이 공유하는 종이 정의. */
 export function paperSpec(paper: Paper, w: number, h: number): PaperSpec {
-  const spec: PaperSpec = { fill: PAPER_COLORS[paper.template === 'legal' ? 'yellow' : paper.color], lines: [], dots: [], dotColor: '#a8adb5', dotRadius: 0.8 };
+  const spec: PaperSpec = { fill: PAPER_COLORS[paper.color], lines: [], dots: [], dotColor: '#a8adb5', dotRadius: 0.8 };
   const line = (x1: number, y1: number, x2: number, y2: number, color = '#c9ced6', width = 0.6) => spec.lines.push({ x1, y1, x2, y2, color, width });
   const t = paper.template;
   if (t === 'lined' || t === 'legal') {
