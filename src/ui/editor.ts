@@ -1,6 +1,6 @@
 import { atomicWrite, copyPagesTo, getAsset, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
 import { History } from '../core/history';
-import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
+import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
 import { looksAutoTitled, outlineTitle, parseRange, safeUrl } from '../core/util';
@@ -165,8 +165,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     move: (from, to) => movePage(from, to),
     add: () => void addPageDialog(),
     addOutline: () => void outlineDialog(),
-    editOutline: (i) => void outlineDialog(i),
-    renameSection: (path) => void renameSection(path),
+    outlineMenu: (id) => outlineMenu(id),
     editTags: () => void tagDialog(),
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);
@@ -207,7 +206,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     tagBtn.classList.toggle('has-tag', pTags.length > 0);
     markBtn.setAttribute('aria-pressed', String(p.bookmarked));
     title.textContent = notebook.name + (p.title ? ` · ${p.title}` : '');
-    sidebar.update(pages, index, reveal);
+    sidebar.update(pages, index, reveal, currentOutline());
     renderToolbar();
   }
   function go(i: number) {
@@ -443,11 +442,11 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
   async function addPageDialog() {
     if (readonly) return;
     const outlineName = h('input', { type: 'text', placeholder: '비워두면 개요 없이 추가', autocomplete: 'off' });
-    const level = h('select', {}, ...['기본', '한 단계 들여쓰기 (하위)', '두 단계 들여쓰기', '세 단계 들여쓰기'].map((label, n) => h('option', { value: String(n) }, label)));
+    const parentSel = outlineParentSelect();
     const fields = presetFields(notebook.defaultPaper);
     const ok = await modal('새 페이지', [
       h('label', { class: 'field' }, '개요 이름 (선택)', outlineName),
-      h('label', { class: 'field' }, '개요 들여쓰기', level),
+      h('label', { class: 'field' }, '상위 개요', parentSel),
       ...fields.nodes,
     ], [{ label: '취소', value: '' }, { label: '추가', value: 'ok', primary: true }]).result;
     if (ok) {
@@ -456,8 +455,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       const t = outlineName.value.trim();
       if (t) {
         p.title = t;
-        const lv = Number(level.value) || 0;
-        if (lv) p.level = lv;
+        const list = ensureOutline();
+        list.push({ id: uid(), title: t, pageId: p.id, ...(parentSel.value ? { parentId: parentSel.value } : {}) });
       }
       await insertPage(p);
     }
@@ -626,51 +625,149 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     touchBook();
     refreshUi();
   }
-  /** 현재 쪽을 개요에 올리거나 이름을 바꾼다. 이름을 비우고 확인하면 개요에서 뺀다 */
-  async function outlineDialog(i = index) {
-    if (readonly) return;
-    const p = pages[i];
-    if (!p) return;
-    const current = outlineTitle(p);
-    const name = h('input', { type: 'text', value: current, placeholder: '예: 일정정리', autocomplete: 'off' });
-    const level = h('select', {}, ...['기본', '한 단계 들여쓰기 (하위)', '두 단계 들여쓰기', '세 단계 들여쓰기'].map((label, n) => h('option', { value: String(n) }, label)));
-    level.value = String(Math.min(3, p.level ?? 0));
-    const choice = await modal(current ? '개요 고치기' : '개요 추가', [h('label', { class: 'field' }, `${i + 1}쪽의 개요 이름`, name), h('label', { class: 'field' }, '들여쓰기 (예: 12월 아래 12.1)', level)], [
-      { label: '취소', value: '' }, ...(current ? [{ label: '개요에서 빼기', value: 'remove', danger: true }] : []), { label: '확인', value: 'ok', primary: true }]).result;
-    if (!choice || !pages.includes(p)) return;
-    const next = choice === 'remove' ? '' : name.value.trim();
-    const nextLevel = next ? Number(level.value) || 0 : 0;
-    if (next === current && nextLevel === (p.level ?? 0)) return;
-    p.title = next;
-    if (nextLevel) p.level = nextLevel; else delete p.level;
-    p.updatedAt = Date.now();
-    pageSaver.mark(p);
-    notebook.updatedAt = p.updatedAt;
-    touchBook();
-    refreshUi();
-  }
-  /** 묶음 제목(태그)의 이름을 바꾼다. 그 아래 하위 단계까지 모든 쪽에 적용된다 */
-  async function renameSection(path: string) {
-    if (readonly) return;
-    const leaf = path.split('/').pop() ?? path;
-    const name = await promptDialog('묶음 이름 고치기', '새 이름 (비우면 취소)', leaf);
-    const next = name?.replace(/\//g, '-').trim();
-    if (!next || next === leaf) return;
-    const parent = path.split('/').slice(0, -1);
-    let changed = 0;
-    for (const p of pages) {
+  /** 기존 section/title/level 데이터를 플렉슬 스타일 계층 OutlineItem[]으로 변환 (하위 호환) */
+  function deriveOutline(list: Page[]): OutlineItem[] {
+    const out: OutlineItem[] = [];
+    const sectionIds = new Map<string, string>();
+    const lastByDepth = new Map<number, string>();
+    for (const p of list) {
       const parts = p.section.split('/').map((s) => s.trim()).filter(Boolean);
-      if (parts.length <= parent.length || parts.slice(0, parent.length + 1).join('/') !== path) continue;
-      p.section = [...parent, next, ...parts.slice(parent.length + 1)].join('/');
-      p.updatedAt = Date.now();
-      pageSaver.mark(p);
-      changed++;
+      let parentId: string | undefined;
+      for (let d = 0; d < parts.length; d++) {
+        const key = parts.slice(0, d + 1).join('/');
+        let sid = sectionIds.get(key);
+        if (!sid) {
+          sid = `sec-${key}`;
+          sectionIds.set(key, sid);
+          out.push({ id: sid, title: parts[d], pageId: p.id, ...(parentId ? { parentId } : {}) });
+        }
+        parentId = sid;
+        lastByDepth.set(d, sid);
+      }
+      const t = outlineTitle(p);
+      if (t) {
+        const lvl = Math.max(0, Math.min(3, p.level ?? 0));
+        const depth = parts.length + lvl;
+        const pid = lvl > 0 ? (lastByDepth.get(depth - 1) ?? parentId) : parentId;
+        const id = `pg-${p.id}`;
+        out.push({ id, title: t, pageId: p.id, ...(pid ? { parentId: pid } : {}) });
+        lastByDepth.set(depth, id);
+      }
     }
-    if (!changed) return;
+    return out;
+  }
+  const currentOutline = (): OutlineItem[] => notebook.outline ?? deriveOutline(pages);
+  const ensureOutline = (): OutlineItem[] => {
+    if (!notebook.outline) notebook.outline = deriveOutline(pages);
+    return notebook.outline;
+  };
+  function outlineParentSelect(excludeId?: string, selectedParentId = ''): HTMLSelectElement {
+    const items = currentOutline();
+    const blocked = new Set<string>();
+    if (excludeId) {
+      blocked.add(excludeId);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const it of items) if (it.parentId && blocked.has(it.parentId) && !blocked.has(it.id)) { blocked.add(it.id); added = true; }
+      }
+    }
+    const opts: [string, string][] = [['', '없음 (최상위)']];
+    const childrenOf = new Map<string, OutlineItem[]>();
+    const validIds = new Set(items.map((x) => x.id));
+    for (const it of items) {
+      const pid = it.parentId && validIds.has(it.parentId) ? it.parentId : '';
+      const arr = childrenOf.get(pid);
+      if (arr) arr.push(it); else childrenOf.set(pid, [it]);
+    }
+    const walk = (pid: string, depth: number) => {
+      for (const it of childrenOf.get(pid) ?? []) {
+        if (blocked.has(it.id)) continue;
+        opts.push([it.id, `${'  '.repeat(depth)}${depth ? '↳ ' : ''}${it.title}`]);
+        walk(it.id, depth + 1);
+      }
+    };
+    walk('', 0);
+    return select(opts, blocked.has(selectedParentId) ? '' : selectedParentId);
+  }
+  function saveOutline() {
     notebook.updatedAt = Date.now();
     touchBook();
     refreshUi();
-    toast(`${changed}쪽의 묶음 이름을 "${next}"(으)로 바꿨습니다.`);
+  }
+  /** 플렉슬 스타일 개요 추가 / 수정 (이름 + 상위 항목 선택) */
+  async function outlineDialog(editId?: string, presetParentId?: string) {
+    if (readonly) return;
+    const list = currentOutline();
+    const existing = editId ? list.find((x) => x.id === editId) : undefined;
+    const p = existing ? (pages.find((x) => x.id === existing.pageId) ?? page()) : page();
+    const pageNum = pages.indexOf(p) + 1;
+    const name = h('input', { type: 'text', value: existing?.title ?? '', placeholder: '예: 센트럴홀, 소니-혼다', autocomplete: 'off' });
+    const parentSel = outlineParentSelect(existing?.id, existing?.parentId ?? presetParentId ?? '');
+    const choice = await modal(existing ? '개요 수정' : `개요 추가 (${pageNum}쪽)`, [
+      h('label', { class: 'field' }, '개요 이름', name),
+      h('label', { class: 'field' }, '상위 항목 (어디 아래에 넣을지)', parentSel),
+    ], [
+      { label: '취소', value: '' },
+      ...(existing ? [{ label: '삭제', value: 'remove', danger: true }] : []),
+      { label: '저장', value: 'ok', primary: true },
+    ]).result;
+    if (!choice) return;
+    const items = ensureOutline();
+    if (choice === 'remove' && existing) {
+      const idx = items.findIndex((x) => x.id === existing.id);
+      if (idx >= 0) {
+        const parentOfRemoved = items[idx].parentId;
+        items.splice(idx, 1);
+        for (const it of items) if (it.parentId === existing.id) { if (parentOfRemoved) it.parentId = parentOfRemoved; else delete it.parentId; }
+        saveOutline();
+      }
+      return;
+    }
+    const nextTitle = name.value.trim();
+    if (!nextTitle) return;
+    const nextParent = parentSel.value || undefined;
+    if (existing) {
+      const target = items.find((x) => x.id === existing.id);
+      if (!target) return;
+      target.title = nextTitle;
+      if (nextParent) target.parentId = nextParent; else delete target.parentId;
+    } else {
+      items.push({ id: uid(), title: nextTitle, pageId: p.id, ...(nextParent ? { parentId: nextParent } : {}) });
+    }
+    saveOutline();
+  }
+  function moveOutlineSibling(id: string, dir: -1 | 1) {
+    const items = ensureOutline();
+    const cur = items.find((x) => x.id === id);
+    if (!cur) return;
+    const sibIdx = items.map((x, i) => ((x.parentId ?? '') === (cur.parentId ?? '') ? i : -1)).filter((i) => i >= 0);
+    const pos = sibIdx.findIndex((i) => items[i].id === id);
+    const swapPos = pos + dir;
+    if (pos < 0 || swapPos < 0 || swapPos >= sibIdx.length) return;
+    const a = sibIdx[pos], b = sibIdx[swapPos];
+    [items[a], items[b]] = [items[b], items[a]];
+    saveOutline();
+  }
+  function outlineMenu(id: string) {
+    if (readonly) return;
+    const item = currentOutline().find((x) => x.id === id);
+    if (!item) return;
+    menu(item.title, [
+      { label: `이 아래에 현재 쪽(${index + 1}쪽) 추가`, run: () => void outlineDialog(undefined, id) },
+      { label: '이름·상위 변경', run: () => void outlineDialog(id) },
+      { label: '위로 이동', run: () => moveOutlineSibling(id, -1) },
+      { label: '아래로 이동', run: () => moveOutlineSibling(id, 1) },
+      { label: '삭제', run: () => {
+        const items = ensureOutline();
+        const idx = items.findIndex((x) => x.id === id);
+        if (idx < 0) return;
+        const parentOfRemoved = items[idx].parentId;
+        items.splice(idx, 1);
+        for (const it of items) if (it.parentId === id) { if (parentOfRemoved) it.parentId = parentOfRemoved; else delete it.parentId; }
+        saveOutline();
+      }, danger: true },
+    ]);
   }
   /** 옛 버전이 자동으로 붙인 제목을 지우고, PDF 자체 목차에 있는 쪽만 개요로 남긴다. 직접 붙인 이름은 건드리지 않는다 */
   async function cleanOutline() {

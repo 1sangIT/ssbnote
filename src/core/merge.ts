@@ -53,7 +53,8 @@ export function hashText(s: string): string {
   return run(1) + run(2);
 }
 export const pageHash = (p: Page) => hashText(canonical({
-  title: p.title, section: p.section, bookmarked: p.bookmarked, level: p.level || undefined, width: p.width, height: p.height,
+  title: p.title, section: p.section, bookmarked: p.bookmarked, level: p.level || undefined,
+  tags: p.tags?.length ? p.tags : undefined, width: p.width, height: p.height,
   paper: p.paper, pdf: p.pdf, objects: p.objects, strokes: p.strokes, deleted: !!p.deletedAt,
 }));
 export function liveOrder(n: Notebook, pages: Page[]): string[] {
@@ -62,7 +63,9 @@ export function liveOrder(n: Notebook, pages: Page[]): string[] {
   return [...ordered, ...live];
 }
 export const orderHash = (ids: string[]) => hashText(ids.join('\n'));
-export const metaHash = (n: Notebook) => hashText(canonical({ name: n.name, paper: n.defaultPaper }));
+export const metaHash = (n: Notebook) => hashText(canonical({
+  name: n.name, paper: n.defaultPaper, outline: n.outline?.length ? n.outline : undefined,
+}));
 
 /** 현재 상태를 계보에 기록한다(백업할 때 호출). */
 export function recordState(d: NotebookData): SyncState {
@@ -166,6 +169,8 @@ export function mergeNotebook(local: NotebookData, incoming: NotebookData, now =
   if (metaSide === 'incoming') {
     notebook.name = incoming.notebook.name;
     notebook.defaultPaper = incoming.notebook.defaultPaper;
+    if (incoming.notebook.outline) notebook.outline = structuredClone(incoming.notebook.outline);
+    else delete notebook.outline;
     notes.push(`노트북 이름/기본 종이를 가져온 파일에 맞춥니다: ${notebook.name}`);
   } else if (metaSide === 'conflict') notes.push('양쪽의 노트북 이름/기본 종이가 달라 이 기기의 값을 유지합니다.');
   sync.meta = union(local.sync.meta, incoming.sync.meta, am, bm);

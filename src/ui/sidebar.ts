@@ -1,4 +1,4 @@
-import type { Page } from '../core/model';
+import type { OutlineItem, Page } from '../core/model';
 import { looksAutoTitled, outlineTitle } from '../core/util';
 import { canvasBlob, renderPage } from '../render/page';
 import { button, h } from './dom';
@@ -8,10 +8,8 @@ export interface SidebarCallbacks {
   move: (from: number, to: number) => void;
   add: () => void;
   addOutline: () => void;
-  /** 개요의 쪽 이름을 고친다 */
-  editOutline: (index: number) => void;
-  /** 묶음 제목 이름을 고친다. 전체 경로를 넘긴다 */
-  renameSection: (path: string) => void;
+  /** 개요 항목 메뉴(수정·위/아래 이동·하위 추가·삭제) */
+  outlineMenu: (id: string) => void;
   /** 현재 쪽의 태그를 편집한다 */
   editTags: () => void;
   pageMenu: (index: number) => void;
@@ -19,13 +17,15 @@ export interface SidebarCallbacks {
 const ITEM = 156;
 type Tab = 'thumbs' | 'toc' | 'tags' | 'marks';
 
-/** 썸네일(가상 목록·지연 생성) / 개요 / 태그 / 북마크 */
+/** 썸네일(가상 목록·지연 생성) / 개요(플렉슬 스타일 접기·계층 트리) / 태그 / 북마크 */
 export class Sidebar {
   private tab: Tab = 'thumbs';
   private activeTag: string | null = null;
+  private collapsed = new Set<string>();
   private list = h('div', { class: 'side-list' });
   private tabs = h('div', { class: 'side-tabs', role: 'tablist' });
   private pages: Page[] = [];
+  private outline: OutlineItem[] = [];
   private current = 0;
   private thumbs = new Map<string, { stamp: number; url: string }>();
   private wanted: Page[] = [];
@@ -50,9 +50,10 @@ export class Sidebar {
   }
   /** 예약된 썸네일 갱신을 멈춘다. 다음 update()에서 다시 예약된다 */
   pause(): void { clearTimeout(this.pumpTimer); }
-  update(pages: Page[], current: number, reveal = false): void {
+  update(pages: Page[], current: number, reveal = false, outline: OutlineItem[] = []): void {
     this.pages = pages;
     this.current = current;
+    this.outline = outline;
     this.render();
     if (reveal) this.reveal();
   }
@@ -104,25 +105,43 @@ export class Sidebar {
         rows.push(h('p', { class: 'muted pad' }, '태그가 붙은 페이지가 없습니다. 상단 "🏷 태그" 버튼이나 아래 "+ 이 쪽에 태그"로 키워드 태그를 붙여 보세요.'));
       }
     } else {
-      // 개요 = 이름을 붙인 쪽. 같은 단계 이름(태그)은 묶음 제목으로 한 번만 보여 준다
-      let path: string[] = [];
-      let last: { title: string; depth: number } | null = null;
-      this.pages.forEach((p, i) => {
-        const parts = p.section.split('/').map((s) => s.trim()).filter(Boolean);
-        let same = 0;
-        while (same < parts.length && parts[same] === path[same]) same++;
-        for (let d = same; d < parts.length; d++) {
-          if (!(last && last.depth === d && last.title === parts[d])) { const sectionPath = parts.slice(0, d + 1).join('/'); rows.push(row(parts[d], i, d, true, () => this.cb.renameSection(sectionPath))); }
-          last = { title: parts[d], depth: d };
+      // 플렉슬 스타일 개요 트리: 상위 항목 접기/펼치기(⌄/›), 페이지 번호 우측 정렬, 자유 순서
+      const pageIdx = new Map(this.pages.map((p, i) => [p.id, i]));
+      const valid = this.outline.filter((it) => pageIdx.has(it.pageId));
+      const validIds = new Set(valid.map((it) => it.id));
+      const childrenOf = new Map<string, OutlineItem[]>();
+      for (const it of valid) {
+        const pid = it.parentId && validIds.has(it.parentId) ? it.parentId : '';
+        const arr = childrenOf.get(pid);
+        if (arr) arr.push(it); else childrenOf.set(pid, [it]);
+      }
+      const seen = new Set<string>();
+      const walk = (parentId: string, depth: number) => {
+        for (const it of childrenOf.get(parentId) ?? []) {
+          if (seen.has(it.id)) continue;
+          seen.add(it.id);
+          const kids = childrenOf.get(it.id) ?? [];
+          const hasKids = kids.length > 0;
+          const isCollapsed = this.collapsed.has(it.id);
+          const idx = pageIdx.get(it.pageId)!;
+          const toggle = hasKids
+            ? button(isCollapsed ? '›' : '⌄', () => {
+                if (isCollapsed) this.collapsed.delete(it.id); else this.collapsed.add(it.id);
+                this.render();
+              }, { class: 'toc-toggle', 'aria-label': isCollapsed ? '펼치기' : '접기' })
+            : h('span', { class: 'toc-spacer' });
+          const b = button('', () => this.cb.open(idx), { class: `toc-row${hasKids ? ' toc-section' : ''}${idx === this.current ? ' current' : ''}` });
+          b.append(h('span', { class: 'toc-title' }, it.title), h('span', { class: 'toc-num' }, String(idx + 1)));
+          const itemEl = h('div', { class: 'toc-item', style: `padding-left:${depth * 18}px` }, toggle, b,
+            this.readonly() ? null : button('⋯', () => this.cb.outlineMenu(it.id), { class: 'toc-edit', title: '개요 관리', 'aria-label': `${it.title} 개요 관리` }));
+          rows.push(itemEl);
+          if (hasKids && !isCollapsed) walk(it.id, Math.min(4, depth + 1));
         }
-        path = parts;
-        const t = outlineTitle(p);
-        if (t) { const depth = parts.length + Math.max(0, Math.min(3, p.level ?? 0)); rows.push(row(t, i, depth, false, () => this.cb.editOutline(i))); last = { title: t, depth }; }
-      });
+      };
+      walk('', 0);
       const legacy = this.pages.filter((p) => looksAutoTitled(p)).length;
-      // 옛 버전은 모든 PDF 쪽에 제목을 붙였다. 목차 제목이 우연히 첫 줄과 같은 경우는 안내하지 않도록 대부분일 때만 알린다
       if (legacy > 5 && legacy > this.pages.filter((p) => p.pdf).length * 0.6) rows.unshift(h('p', { class: 'muted pad' }, `자동으로 붙은 제목이 ${legacy}개 섞여 있습니다. 더보기 → "개요 정리"로 PDF 목차만 남길 수 있습니다.`));
-      if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '개요가 없습니다. 쪽을 연 뒤 아래 "+ 개요 추가"를 누르면 그 쪽이 개요에 올라갑니다.'));
+      if (!rows.length) rows.push(h('p', { class: 'muted pad' }, '개요가 없습니다. 쪽을 연 뒤 아래 "+ 개요 추가"를 눌러 상위/하위 개요를 만들어 보세요.'));
     }
     this.list.replaceChildren(...rows);
   }

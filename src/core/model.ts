@@ -52,12 +52,21 @@ export interface Page extends PageContent {
   deletedAt?: number;
 }
 
+export interface OutlineItem {
+  id: string;
+  title: string;
+  pageId: string;
+  parentId?: string;
+}
+
 export interface Notebook {
   id: string;
   name: string;
   pageOrder: string[];
   lastPageId?: string;
   defaultPaper: PaperPreset;
+  /** 플렉슬 스타일 계층 개요 트리 (페이지 순서와 독립적, 접기/펼치기 지원) */
+  outline?: OutlineItem[];
   createdAt: number;
   updatedAt: number;
   openedAt: number;
