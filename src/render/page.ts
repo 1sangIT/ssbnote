@@ -3,18 +3,21 @@ import type { Page, PageObject, TextObject } from '../core/model';
 import { renderPdfRegion } from '../pdf/pdfjs';
 import { drawStrokes } from './ink';
 import { drawPaper } from './paper';
-import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutText } from './text';
+import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutStyledLines } from './text';
 
 export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): void {
   ctx.save();
-  ctx.font = `${o.bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
   ctx.fillStyle = o.color;
   ctx.textBaseline = 'alphabetic';
-  layoutText(o).lines.forEach((line, n) => {
-    const x = o.x + TEXT_PAD;
+  layoutStyledLines(o).lines.forEach((spans, n) => {
+    let x = o.x + TEXT_PAD;
     const y = o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16);
-    ctx.fillText(line, x, y);
-    if (o.bold) ctx.fillText(line, x + Math.max(0.3, o.fontSize * 0.025), y);
+    for (const sp of spans) {
+      ctx.font = `${sp.bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
+      ctx.fillText(sp.text, x, y);
+      if (sp.bold) ctx.fillText(sp.text, x + Math.max(0.3, o.fontSize * 0.025), y);
+      x += ctx.measureText(sp.text).width;
+    }
   });
   ctx.restore();
 }

@@ -4,7 +4,7 @@ import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
 import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
 import { drawPaper, ruledTextBox } from '../render/paper';
-import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
+import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutStyledLines, layoutText } from '../render/text';
 import { clampView, fitView, recenter, toPage, toScreen, zoomAt, type View } from '../render/view';
 import { h } from './dom';
 import { saveSettings, settings, type Mode, type Tool } from './settings';
@@ -362,8 +362,11 @@ export class Stage {
   private styleObject(el: HTMLElement, o: PageObject): void {
     Object.assign(el.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px` });
     if (o.type === 'text') {
-      Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '' });
-      el.replaceChildren(...layoutText(o).lines.map((line) => h('div', {}, line || ' ')));
+      Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: '400', textShadow: '' });
+      el.replaceChildren(...layoutStyledLines(o).lines.map((spans) =>
+        h('div', {}, ...(spans.length
+          ? spans.map((sp) => (sp.bold ? h('strong', { style: 'font-weight:700;text-shadow:0.45px 0 0 currentColor' }, sp.text) : sp.text))
+          : ['\u00a0']))));
     }
   }
   private renderObjects(): void {
@@ -410,7 +413,11 @@ export class Stage {
       }, 800);
     });
     area.setAttribute('inputmode', 'text');
-    area.addEventListener('keydown', (e) => { if (e.key === 'Escape') area.blur(); e.stopPropagation(); });
+    area.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') area.blur();
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.toggleSelectionBold(); }
+      e.stopPropagation();
+    });
     area.addEventListener('blur', () => this.finishText());
     this.editing = { id: o.id, area, original: o, isNew };
     this.selectedObject = o.id;
@@ -418,6 +425,35 @@ export class Stage {
     grow();
     area.focus({ preventScroll: true });
     this.invalidate('live');
+  }
+  /** 편집 중인 텍스트 상자에서 드래그 선택한 부분만 **굵게** 토글. 선택 영역이 있으면 true 반환. */
+  toggleSelectionBold(): boolean {
+    const e = this.editing;
+    if (!e) return false;
+    const a = e.area;
+    const s = a.selectionStart ?? 0, end = a.selectionEnd ?? 0;
+    if (s === end) return false;
+    const v = a.value;
+    const sel = v.slice(s, end);
+    let next: string;
+    let ns = s, ne = end;
+    if (v.slice(Math.max(0, s - 2), s) === '**' && v.slice(end, end + 2) === '**') {
+      next = v.slice(0, s - 2) + sel + v.slice(end + 2);
+      ns = s - 2; ne = end - 2;
+    } else if (sel.startsWith('**') && sel.endsWith('**') && sel.length > 4) {
+      const inner = sel.slice(2, -2);
+      next = v.slice(0, s) + inner + v.slice(end);
+      ns = s; ne = s + inner.length;
+    } else {
+      const wrapped = sel.split('\n').map((ln) => (ln.trim() ? `**${ln}**` : ln)).join('\n');
+      next = v.slice(0, s) + wrapped + v.slice(end);
+      ns = s; ne = s + wrapped.length;
+    }
+    a.value = next;
+    a.focus({ preventScroll: true });
+    a.setSelectionRange(ns, ne);
+    a.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
   }
   finishText(): void {
     const e = this.editing;

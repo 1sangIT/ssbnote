@@ -3,7 +3,7 @@ import { BlendMode, LineCapStyle, PDFDocument, PDFName, PDFString, rgb, type PDF
 import type { LinkObject, Page, TextObject } from '../core/model';
 import { HL_ALPHA, highlightPath, penPath } from '../render/ink';
 import { paperSpec } from '../render/paper';
-import { LINE_HEIGHT, TEXT_PAD, wrapText } from '../render/text';
+import { LINE_HEIGHT, TEXT_PAD, layoutStyledLines } from '../render/text';
 
 export interface ExportEnv {
   loadAsset: (id: string) => Promise<{ data: Uint8Array; mime: string }>;
@@ -104,13 +104,16 @@ export async function exportPdf(pages: Page[], env: ExportEnv, onProgress: (done
         }
         const safe = chars.map((c) => (c === '\n' || drawable(c) ? c : '?')).join('');
         if (missing) warnings.push(`${i + 1}번째 페이지: 일부 문자를 ?로 대체했습니다.`);
-        const lines = wrapText(safe, Math.max(o.fontSize, o.w - TEXT_PAD * 2), (s) => f.widthOfTextAtSize(s, o.fontSize));
-        lines.forEach((line, n) => {
+        const { lines } = layoutStyledLines({ ...o, text: safe }, (s) => f.widthOfTextAtSize(s, o.fontSize));
+        lines.forEach((spans, n) => {
           // 화면(textBaseline)과 같은 기준선: 줄 상자 중앙에 Noto Sans(ascender 1.16, descender 0.288)를 배치
           const baseline = o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16);
-          if (line) {
-            page.drawText(line, { x: o.x + TEXT_PAD, y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
-            if (o.bold) page.drawText(line, { x: o.x + TEXT_PAD + Math.max(0.3, o.fontSize * 0.025), y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+          let x = o.x + TEXT_PAD;
+          for (const sp of spans) {
+            if (!sp.text) continue;
+            page.drawText(sp.text, { x, y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+            if (sp.bold) page.drawText(sp.text, { x: x + Math.max(0.3, o.fontSize * 0.025), y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
+            x += f.widthOfTextAtSize(sp.text, o.fontSize);
           }
         });
       } else await drawLink(page, o, H);
