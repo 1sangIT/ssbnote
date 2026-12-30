@@ -3,6 +3,7 @@ import { History } from '../core/history';
 import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
+import { moveOutline } from '../core/outline';
 import { looksAutoTitled, outlineTitle, parseRange, safeUrl } from '../core/util';
 import { outlineByPage } from '../pdf/import';
 import { openPdf } from '../pdf/pdfjs';
@@ -166,6 +167,20 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     add: () => void addPageDialog(),
     addOutline: () => void outlineDialog(),
     outlineMenu: (id) => outlineMenu(id),
+    moveOutline: (id, target, where) => {
+      if (readonly) return;
+      const before = notebook.outline;
+      const next = moveOutline(currentOutline(), id, target, where);
+      if (!next) return;
+      notebook.outline = next;
+      saveOutline();
+      toast('개요를 옮겼습니다.', { label: '되돌리기', run: () => {
+        if (readonly) return;
+        if (notebook.outline !== next) return toast('그 뒤에 개요를 다시 바꿔서 되돌릴 수 없습니다.');
+        if (before) notebook.outline = before; else delete notebook.outline;
+        saveOutline();
+      } });
+    },
     editTags: () => void tagDialog(),
     pageMenu: (i) => pageMenu(i),
   }, () => readonly);

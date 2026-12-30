@@ -1,4 +1,5 @@
 import type { OutlineItem, Page } from '../core/model';
+import { outlineBranch, type DropWhere } from '../core/outline';
 import { looksAutoTitled, outlineTitle } from '../core/util';
 import { canvasBlob, renderPage } from '../render/page';
 import { button, h } from './dom';
@@ -10,6 +11,8 @@ export interface SidebarCallbacks {
   addOutline: () => void;
   /** 개요 항목 메뉴(수정·위/아래 이동·하위 추가·삭제) */
   outlineMenu: (id: string) => void;
+  /** 개요 항목을 끌어서 target의 앞·뒤 또는 하위로 옮긴다 */
+  moveOutline: (id: string, target: string, where: DropWhere) => void;
   /** 현재 쪽의 태그를 편집한다 */
   editTags: () => void;
   pageMenu: (index: number) => void;
@@ -34,6 +37,7 @@ export class Sidebar {
   private alive = true;
   private visible = new Map<string, HTMLImageElement>();
   private drag: { from: number; to: number } | null = null;
+  private outlineDrag = false;
   private marker = h('div', { class: 'drop-marker' });
   private addBtn: HTMLButtonElement;
 
@@ -65,6 +69,7 @@ export class Sidebar {
     } else this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
   }
   private render(): void {
+    if (this.outlineDrag) return; // 끄는 중에 줄을 새로 만들면 손잡이가 사라진다. 놓을 때 다시 그린다
     this.tabs.replaceChildren(...([['thumbs', '썸네일'], ['toc', '개요'], ['tags', '태그'], ['marks', '북마크']] as [Tab, string][]).map(([id, label]) =>
       button(label, () => { this.tab = id; this.list.scrollTop = 0; this.render(); this.reveal(); }, { role: 'tab', 'aria-selected': String(this.tab === id) })));
     this.addBtn.textContent = this.tab === 'toc' ? '+ 개요 추가' : this.tab === 'tags' ? '+ 이 쪽에 태그' : '+ 페이지';
@@ -132,7 +137,9 @@ export class Sidebar {
             : h('span', { class: 'toc-spacer' });
           const b = button('', () => this.cb.open(idx), { class: `toc-row${hasKids ? ' toc-section' : ''}${idx === this.current ? ' current' : ''}` });
           b.append(h('span', { class: 'toc-title' }, it.title), h('span', { class: 'toc-num' }, String(idx + 1)));
-          const itemEl = h('div', { class: 'toc-item', style: `padding-left:${depth * 18}px` }, toggle, b,
+          const handle = this.readonly() ? null : h('span', { class: 'handle toc-handle', title: '끌어서 옮기기', 'aria-hidden': 'true' }, '≡');
+          handle?.addEventListener('pointerdown', (e) => this.startOutlineDrag(e, it.id));
+          const itemEl = h('div', { class: 'toc-item', style: `padding-left:${depth * 18}px`, 'data-outline': it.id, 'data-parent': parentId }, toggle, b, handle,
             this.readonly() ? null : button('⋯', () => this.cb.outlineMenu(it.id), { class: 'toc-edit', title: '개요 관리', 'aria-label': `${it.title} 개요 관리` }));
           rows.push(itemEl);
           if (hasKids && !isCollapsed) walk(it.id, Math.min(4, depth + 1));
@@ -211,6 +218,63 @@ export class Sidebar {
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+  }
+  /** 줄의 위·아래 끝에 놓으면 그 앞·뒤로, 가운데에 놓으면 그 하위로 옮긴다 */
+  private startOutlineDrag(e: PointerEvent, id: string): void {
+    if (this.readonly() || this.outlineDrag || e.button !== 0) return;
+    e.preventDefault();
+    this.outlineDrag = true;
+    const rows = [...this.list.querySelectorAll<HTMLElement>('.toc-item[data-outline]')];
+    const branch = outlineBranch(this.outline, id);
+    const mine = rows.filter((r) => branch.has(r.dataset.outline!));
+    mine.forEach((r) => r.classList.add('dragging'));
+    let y = e.clientY;
+    let drop: { target: string; where: DropWhere } | null = null;
+    let marked: HTMLElement | undefined;
+    const mark = (row?: HTMLElement, where?: DropWhere) => {
+      marked?.classList.remove('drop-before', 'drop-after', 'drop-inside');
+      marked = row;
+      if (row && where) row.classList.add(`drop-${where}`);
+    };
+    const update = () => {
+      const box = this.list.getBoundingClientRect();
+      if (y < box.top + 40) this.list.scrollTop -= 12;
+      else if (y > box.bottom - 40) this.list.scrollTop += 12;
+      drop = null;
+      if (!rows.length) return;
+      const at = rows.findIndex((r) => y < r.getBoundingClientRect().bottom);
+      const i = at < 0 ? rows.length - 1 : at;
+      const row = rows[i], r = row.getBoundingClientRect();
+      const target = row.dataset.outline!;
+      if (branch.has(target)) return mark();
+      const part = (y - r.top) / r.height;
+      const where: DropWhere = part < 0.3 ? 'before' : part > 0.7 ? 'after' : 'inside';
+      // 펼친 상위 항목의 바로 아래에 놓으면 보이는 자리 그대로 첫 하위가 된다
+      const child = where === 'after' && rows[i + 1]?.dataset.parent === target ? rows[i + 1].dataset.outline! : undefined;
+      if (child !== id) drop = child ? { target: child, where: 'before' } : { target, where };
+      mark(drop ? row : undefined, where);
+    };
+    const timer = setInterval(update, 40);
+    const move = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) { y = ev.clientY; update(); } };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      clearInterval(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      this.outlineDrag = false;
+      mark();
+      mine.forEach((r) => r.classList.remove('dragging'));
+      if (!this.alive) return;
+      if (ev.type === 'pointerup' && drop) {
+        if (drop.where === 'inside') this.collapsed.delete(drop.target); // 옮긴 결과가 보이게 펼친다
+        this.cb.moveOutline(id, drop.target, drop.where);
+      }
+      this.render();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   }
   /** 보이는 썸네일만 하나씩 생성하고 최근 80개만 보관 */
   private async pump(): Promise<void> {

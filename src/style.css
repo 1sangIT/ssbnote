@@ -63,6 +63,16 @@ button.icon { min-width: 36px; padding: 6px; }
 .handle { touch-action: none; cursor: grab; padding: 4px 8px; font-size: 18px; }
 .drop-marker { position: absolute; left: 6px; right: 6px; height: 4px; background: var(--accent); border-radius: 2px; pointer-events: none; }
 .toc-item { display: flex; align-items: stretch; border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent); }
+.toc-handle { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; padding: 0; color: var(--muted); }
+.toc-handle ~ .toc-edit { min-width: 28px; padding: 0 2px; }
+.toc-item .toc-toggle, .toc-item .toc-spacer { width: 22px; min-width: 22px; }
+.toc-item .toc-row { padding: 0 4px; gap: 4px; }
+.toc-item.dragging { opacity: .4; }
+.toc-item[class*='drop-'] { position: relative; }
+.toc-item[class*='drop-']::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
+.toc-item.drop-before::after { border-top: 3px solid var(--accent); }
+.toc-item.drop-after::after { border-bottom: 3px solid var(--accent); }
+.toc-item.drop-inside::after { border: 2px solid var(--accent); }
 .toc-item .toc-row { flex: 1; min-width: 0; width: auto; border: 0; }
 .toc-toggle { flex: none; width: 28px; min-width: 28px; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; }
 .toc-spacer { flex: none; width: 28px; }
