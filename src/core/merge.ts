@@ -13,6 +13,8 @@ export interface SyncState {
   meta: string[];
   /** 영구 삭제한 페이지 → 삭제 전까지 거쳐 온 상태 */
   purged: Record<string, string[]>;
+  /** 이 기기에 이미 모두 합쳐진 Drive 버전. 같은 버전이면 다시 받을 필요가 없다. 병합하면 지워진다 */
+  seen?: { rev: number; hash: string };
 }
 export interface NotebookData { notebook: Notebook; pages: Page[]; sync: SyncState }
 

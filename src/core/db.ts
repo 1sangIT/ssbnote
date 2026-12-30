@@ -140,6 +140,7 @@ export async function purgePage(page: Page): Promise<void> {
   delete alive.deletedAt;
   sync.purged[page.id] = union(sync.pages[page.id], pageHash(alive), pageHash(page));
   delete sync.pages[page.id];
+  delete sync.seen; // 영구 삭제는 Drive에 남은 페이지와 다시 맞춰 봐야 한다
   await atomicWrite([{ store: 'pages', delete: page.id }, { store: 'meta', put: sync, key: syncKey(page.notebookId) }]);
   await collectGarbage();
 }
