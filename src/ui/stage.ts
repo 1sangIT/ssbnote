@@ -1,5 +1,6 @@
 import { getAsset } from '../core/db';
 import { uid, type LinkObject, type Page, type PageContent, type PageObject, type Stroke, type TextObject } from '../core/model';
+import { FastPen, intersect, subtract, type Box, type PenArea } from '../input/fastPen';
 import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter';
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
 import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
@@ -36,6 +37,8 @@ type Op =
 const HANDLE = 22; // 크기 조절 손잡이 판정 반경(화면 px)
 /** E-Ink: 펜이 이만큼 쉬면 화면을 한 번에 정리한다 */
 export const SETTLE_MS = 1200;
+/** 비우즈 빠른 펜: 펜이 쉬고 이만큼 지나면 미리보기를 지운다. 전자종이에 진짜 획이 나타날 시간을 준다 */
+const HANDOVER_MS = 900;
 
 export class Stage {
   mode: Mode = 'pen';
@@ -74,6 +77,7 @@ export class Stage {
   private rendered: { objects: PageObject[]; editing?: string } | null = null;
   private abort = new AbortController();
   private observer: ResizeObserver;
+  private fastPen = new FastPen(() => this.penArea());
 
   constructor(private host: HTMLElement, private cb: StageCallbacks) {
     host.classList.add('stage');
@@ -82,10 +86,15 @@ export class Stage {
     this.observer.observe(host);
     this.bind();
     this.resize();
+    this.syncFastPen();
   }
+
+  /** 설정에 맞춰 비우즈 빠른 펜을 켜거나 끈다 */
+  syncFastPen(): void { if (settings.nativePen) this.fastPen.start(); else this.fastPen.stop(); }
 
   destroy(): void {
     this.finishText();
+    this.fastPen.stop();
     this.abort.abort();
     this.observer.disconnect();
     cancelAnimationFrame(this.frame);
@@ -101,6 +110,7 @@ export class Stage {
   // ---------- 페이지 ----------
   setPage(page: Page): void {
     this.endInteraction();
+    this.fastPen.clear();
     this.page = page;
     this.selectedObject = null;
     this.selectedStrokes.clear();
@@ -113,6 +123,7 @@ export class Stage {
   /** 같은 페이지의 내용이 바뀐 경우(실행 취소, 종이 변경 등) */
   refresh(): void {
     if (!this.page) return;
+    this.fastPen.clear();
     const p = this.page;
     if (this.selectedObject && !p.objects.some((o) => o.id === this.selectedObject)) this.selectedObject = null;
     for (const id of this.selectedStrokes) if (!p.strokes.some((s) => s.id === id)) this.selectedStrokes.delete(id);
@@ -128,6 +139,7 @@ export class Stage {
     if (mode !== 'edit') this.selectedObject = null;
     if (mode !== 'pen' || tool !== 'lasso') this.selectedStrokes.clear();
     this.host.dataset.mode = mode;
+    this.fastPen.poke();
     this.invalidate('live');
     this.cb.selection();
   }
@@ -184,7 +196,9 @@ export class Stage {
   private applyView(v: View): void {
     const p = this.page;
     if (!p) return;
+    const old = this.view;
     this.view = clampView(v, p.width, p.height, this.width, this.height);
+    if (old.scale !== this.view.scale || old.tx !== this.view.tx || old.ty !== this.view.ty) this.fastPen.clear();
     this.objects.style.transform = `translate(${this.view.tx}px, ${this.view.ty}px) scale(${this.view.scale})`;
     this.invalidate('bg', 'ink', 'live');
     this.cb.zoomed?.(Math.round((this.view.scale / this.fitScale()) * 100));
@@ -196,6 +210,7 @@ export class Stage {
     if (w === this.width && ht === this.height && dpr === this.dpr) return;
     const [oldW, oldH] = [this.width, this.height];
     this.width = w; this.height = ht; this.dpr = dpr;
+    this.fastPen.moved();
     for (const c of [this.bg, this.ink, this.live]) { c.width = Math.round(w * dpr); c.height = Math.round(ht * dpr); }
     if (this.editing) {
       // 화상 키보드가 올라와도 편집 중인 상자가 보이게 한다
@@ -545,6 +560,19 @@ export class Stage {
     const c = toScreen(this.view, o.x + o.w, o.y + o.h);
     return Math.hypot(s.x - c.x, s.y - c.y) <= HANDLE;
   }
+  /** 비우즈 빠른 펜이 미리 그려도 되는 곳: 펜으로 쓰는 중일 때, 종이 안에서, 위에 뜬 막대·창을 뺀 곳 */
+  private penArea(): PenArea | null {
+    const p = this.page;
+    if (!p || !this.width || document.hidden || this.readonly || this.editing || this.mode !== 'pen' || this.tool !== 'pen' || settings.ruler) return null;
+    if (document.querySelector('dialog[open]')) return null;
+    const box = (el: Element): Box => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+    const host = box(this.host), a = toScreen(this.view, 0, 0), z = toScreen(this.view, p.width, p.height);
+    const paper = intersect(host, { l: host.l + a.x, t: host.t + a.y, r: host.l + z.x, b: host.t + z.y });
+    let boxes = paper ? [paper] : [];
+    const over = [...(this.host.parentElement?.children ?? []), ...document.querySelectorAll('.sidebar, .toolbar, .toast')];
+    for (const el of over) if (el !== this.host) { const hole = box(el); boxes = boxes.flatMap((b) => subtract(b, hole)); }
+    return { boxes, color: settings.penColor, width: settings.penSize * this.view.scale };
+  }
   private wantsDraw(e: PointerEvent, i: PointerInput): boolean {
     if (this.readonly || this.mode === 'read') return false;
     if (i.type === 'mouse' && e.button !== 0) return false;
@@ -711,6 +739,7 @@ export class Stage {
       const sideButton = settings.penButton === 'eraser' && (!!(e.buttons & 2) || e.button === 2);
       const tool: Tool = e.pointerType === 'pen' && (eraserEnd || sideButton) ? 'eraser' : this.tool;
       if (tool === 'eraser') {
+        this.fastPen.clear();
         this.selectedStrokes.clear();
         this.op = { type: 'erase', strokes: page.strokes, last: p };
         this.eraseTo(p);
@@ -727,6 +756,7 @@ export class Stage {
         const uniform = !settings.penPressure;
         this.op = { type: 'ink', real, straight: settings.ruler, anchor: p, fast: (settings.eink || settings.fastInk) && !hl && !settings.ruler, stroke: { id: uid(), tool: hl ? 'hl' : 'pen', color: hl ? settings.hlColor : settings.penColor, size: hl ? settings.hlSize : settings.penSize, pressure: real || uniform, points: [p.x, p.y, real ? e.pressure || 0.5 : 0.5] } };
         this.armHold();
+        if (e.pointerType === 'pen' && !hl && !settings.ruler) this.fastPen.penDown(e.clientX, e.clientY);
         const op = this.op as Extract<Op, { type: 'ink' }>;
         if (op.fast) { this.drawTail(op.stroke, op.real, 0); return; }
       }
@@ -815,6 +845,7 @@ export class Stage {
     this.opPointer = -1;
     if (op.type === 'ink') {
       clearTimeout(op.hold);
+      this.fastPen.penUp(settings.eink ? SETTLE_MS + HANDOVER_MS : HANDOVER_MS);
       const strokes = [...this.page.strokes, op.stroke];
       if (settings.eink) {
         // 저장은 지금 하고, 화면 정리만 펜이 쉴 때까지 미룬다
@@ -854,7 +885,7 @@ export class Stage {
     const op = this.op;
     this.op = null;
     this.opPointer = -1;
-    if (op?.type === 'ink') clearTimeout(op.hold);
+    if (op?.type === 'ink') { clearTimeout(op.hold); this.fastPen.penUp(0); }
     if (op?.type === 'object') { this.rendered = null; this.renderObjects(); }
     this.invalidate('ink', 'live');
     if (this.unsettled) this.armSettle();
