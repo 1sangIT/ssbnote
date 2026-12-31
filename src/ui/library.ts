@@ -2,7 +2,7 @@ import { createNotebook, duplicateNotebook, getNotebook, getPages, listNotebooks
 import { newNotebook, type Notebook } from '../core/model';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, toast } from './dom';
 import { backupFlow, formatSize, importPdfFlow, restoreFlow } from './files';
-import { presetFields } from './paperDialog';
+import { presetFieldsWithPreview } from './paperDialog';
 import { settingsDialog } from './settingsDialog';
 import { syncDialog } from './syncDialog';
 import { APP_VERSION, checkForUpdate } from './updater';
@@ -25,7 +25,7 @@ export async function openLibrary(root: HTMLElement): Promise<{ close: () => Pro
 
   async function create() {
     const name = h('input', { type: 'text', placeholder: '예: CES 2027, MWC 2027, 개인 노트', autocomplete: 'off' });
-    const fields = presetFields(newNotebook('').defaultPaper);
+    const fields = presetFieldsWithPreview(newNotebook('').defaultPaper);
     const cover = h('input', { type: 'checkbox' });
     cover.checked = true;
     const ok = await modal('새 노트북', [h('label', { class: 'field' }, '이름', name), h('label', { class: 'check' }, cover, '첫 쪽에 이름을 큰 글씨로 넣기'), ...fields.nodes], [{ label: '취소', value: '' }, { label: '만들기', value: 'ok', primary: true }]).result;

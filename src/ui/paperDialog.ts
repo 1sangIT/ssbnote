@@ -1,5 +1,5 @@
 import { paperDimensions, resizeContent, type Page, type PageContent, type PaperColor, type PaperPreset, type PaperSize, type PaperTemplate, type Orientation } from '../core/model';
-import { COLOR_NAMES, TEMPLATE_NAMES } from '../render/paper';
+import { COLOR_NAMES, TEMPLATE_GROUPS, TEMPLATE_NAMES, drawPaper } from '../render/paper';
 import { renderPage } from '../render/page';
 import { h, modal, select } from './dom';
 
@@ -7,12 +7,38 @@ const SIZES: [PaperSize, string][] = [['a4', 'A4'], ['a5', 'A5'], ['move', '리�
 const ORIENT: [Orientation, string][] = [['portrait', '세로'], ['landscape', '가로']];
 const entries = <T extends string>(o: Record<T, string>) => Object.entries(o) as [T, string][];
 
+function templateSelect(value: PaperTemplate, onchange: (v: PaperTemplate) => void): HTMLSelectElement {
+  const el = h('select', {}, ...TEMPLATE_GROUPS.map(([label, list]) => h('optgroup', { label }, ...list.map((t) => h('option', { value: t }, TEMPLATE_NAMES[t])))));
+  el.value = value;
+  el.addEventListener('change', () => onchange(el.value as PaperTemplate));
+  return el;
+}
+
+/** 빈 용지 미리보기가 딸린 선택 칸 (새 페이지·새 노트북·기본값) */
+export function presetFieldsWithPreview(preset: PaperPreset) {
+  const preview = h('div', { class: 'paper-preview' });
+  const draw = () => {
+    const { width, height } = paperDimensions(fields.value.size, fields.value.orientation);
+    const css = Math.min(200 / width, 200 / height), scale = css * Math.min(3, devicePixelRatio || 1);
+    const canvas = h('canvas', {});
+    canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+    canvas.style.width = `${width * css}px`; canvas.style.height = `${height * css}px`;
+    const ctx = canvas.getContext('2d')!;
+    ctx.scale(scale, scale);
+    drawPaper(ctx, fields.value, width, height);
+    preview.replaceChildren(canvas);
+  };
+  const fields = presetFields(preset, draw);
+  draw();
+  return { value: fields.value, nodes: [preview, ...fields.nodes] };
+}
+
 export function presetFields(preset: PaperPreset, onchange: () => void = () => {}) {
   const value = { ...preset };
   const field = <K extends keyof PaperPreset>(label: string, key: K, options: [PaperPreset[K], string][]) =>
     h('label', { class: 'field' }, label, select(options, value[key], (v) => { value[key] = v; onchange(); }));
   const nodes = [
-    field<'template'>('종이', 'template', entries<PaperTemplate>(TEMPLATE_NAMES)),
+    h('label', { class: 'field' }, '종이', templateSelect(value.template, (v) => { value.template = v; onchange(); })),
     field<'color'>('색상', 'color', entries<PaperColor>(COLOR_NAMES)),
     field<'size'>('크기', 'size', SIZES),
     field<'orientation'>('방향', 'orientation', ORIENT),

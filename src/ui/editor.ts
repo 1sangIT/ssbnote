@@ -11,7 +11,7 @@ import { renderPage } from '../render/page';
 import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
 import { backupFlow, exportPdfFlow, importPdfFlow, pickFile, prepareImage } from './files';
-import { paperDialog, presetFields } from './paperDialog';
+import { paperDialog, presetFieldsWithPreview } from './paperDialog';
 import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
 import { settingsDialog } from './settingsDialog';
 import { Sidebar } from './sidebar';
@@ -459,7 +459,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     if (readonly) return;
     const outlineName = h('input', { type: 'text', placeholder: '비워두면 개요 없이 추가', autocomplete: 'off' });
     const parentSel = outlineParentSelect();
-    const fields = presetFields(notebook.defaultPaper);
+    const fields = presetFieldsWithPreview(notebook.defaultPaper);
     const ok = await modal('새 페이지', [
       h('label', { class: 'field' }, '개요 이름 (선택)', outlineName),
       h('label', { class: 'field' }, '상위 개요', parentSel),
@@ -834,7 +834,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     if (result.asDefault) { notebook.defaultPaper = result.preset; touchBook(); }
   }
   async function defaultPaperDialog() {
-    const fields = presetFields(notebook.defaultPaper);
+    const fields = presetFieldsWithPreview(notebook.defaultPaper);
     if (await modal('노트북 기본 종이', fields.nodes, [{ label: '취소', value: '' }, { label: '저장', value: 'ok', primary: true }]).result) { notebook.defaultPaper = fields.value; touchBook(); }
   }
 

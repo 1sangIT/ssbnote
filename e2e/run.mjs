@@ -426,9 +426,9 @@ await check('손가락 쓸기로 페이지 이동 / 필기 모드 펜 전용에�
 });
 
 // ───────────────────────── 종이·페이지·검색 ─────────────────────────
-await check('종이 5종과 크기 변경 후에도 내용 유지, 실행 취소', async () => {
+await check('종이 12종과 크기 변경 후에도 내용 유지, 실행 취소', async () => {
   const before = await state();
-  for (const t of ['lined', 'grid', 'dot', 'legal', 'blank']) {
+  for (const t of ['lined', 'grid', 'dot', 'legal', 'cornell', 'checklist', 'mandalart', 'quadrant', 'weekly', 'monthly', 'visit', 'blank']) {
     await more('종이 변경');
     await dialog().locator('select').nth(0).selectOption(t);
     await btn('적용', dialog()).click();

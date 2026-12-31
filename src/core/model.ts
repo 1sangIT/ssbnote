@@ -1,6 +1,7 @@
 export const SCHEMA_VERSION = 1;
 
-export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot' | 'legal';
+export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot' | 'legal'
+  | 'cornell' | 'checklist' | 'mandalart' | 'quadrant' | 'weekly' | 'monthly' | 'visit';
 export type PaperColor = 'white' | 'ivory' | 'yellow';
 export type PaperSize = 'a4' | 'a5' | 'move';
 export type Orientation = 'portrait' | 'landscape';

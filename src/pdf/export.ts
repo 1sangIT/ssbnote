@@ -81,6 +81,7 @@ export async function exportPdf(pages: Page[], env: ExportEnv, onProgress: (done
       } else {
         const spec = paperSpec(p.paper, p.width, p.height);
         page.drawRectangle({ x: 0, y: 0, width: p.width, height: H, color: color(spec.fill) });
+        for (const r of spec.rects) page.drawRectangle({ x: r.x, y: H - r.y - r.h, width: r.w, height: r.h, color: color(r.color) });
         for (const l of spec.lines) page.drawLine({ start: { x: l.x1, y: H - l.y1 }, end: { x: l.x2, y: H - l.y2 }, thickness: l.width, color: color(l.color) });
         if (spec.dots.length) {
           const r = spec.dotRadius;

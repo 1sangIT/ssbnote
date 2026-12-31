@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { History } from '../src/core/history';
-import { clonePage, contentOf, newPage, normalizePage, resizeContent, uid, type Stroke } from '../src/core/model';
+import { clonePage, contentOf, newPage, normalizePage, paperDimensions, resizeContent, uid, type Stroke } from '../src/core/model';
 import { Saver } from '../src/core/saver';
 import { searchPages } from '../src/core/search';
 import { parseRange, safeUrl } from '../src/core/util';
 import { erase, isNearlyStraight, lassoSelect, linePoints, penPath } from '../src/render/ink';
-import { paperSpec, ruledTextBox } from '../src/render/paper';
+import { TEMPLATE_GROUPS, TEMPLATE_NAMES, paperSpec, ruledTextBox } from '../src/render/paper';
 import { wrapText } from '../src/render/text';
 import { clampView, fitView, recenter, toPage, toScreen, zoomAt } from '../src/render/view';
 
@@ -108,6 +108,20 @@ describe('페이지 데이터', () => {
     const legal = paperSpec({ template: 'legal', color: 'white' }, 595, 842);
     expect(legal.fill).toBe('#ffffff');
     expect(legal.lines.some((l) => l.x1 === 62 && l.x2 === 62)).toBe(true);
+  });
+  it('양식 용지: 모든 크기·방향에서 용지 안에 그려진다', () => {
+    const all = TEMPLATE_GROUPS.flatMap(([, list]) => list);
+    expect([...all].sort()).toEqual(Object.keys(TEMPLATE_NAMES).sort());
+    for (const t of TEMPLATE_GROUPS[1][1]) for (const size of ['a4', 'a5', 'move'] as const) for (const o of ['portrait', 'landscape'] as const) {
+      const { width: w, height: h } = paperDimensions(size, o);
+      const s = paperSpec({ template: t, color: 'white' }, w, h);
+      expect(s.lines.length).toBeGreaterThan(4);
+      for (const l of s.lines) for (const [x, y] of [[l.x1, l.y1], [l.x2, l.y2]]) expect(x >= 0 && x <= w && y >= 0 && y <= h, `${t} ${size} ${o}`).toBe(true);
+      for (const r of s.rects) expect(r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h, `${t} ${size} ${o}`).toBe(true);
+    }
+  });
+  it('만다라트: 핵심 1칸과 세부 목표 8쌍에 배경', () => {
+    expect(paperSpec({ template: 'mandalart', color: 'white' }, 595, 842).rects).toHaveLength(17);
   });
 });
 
