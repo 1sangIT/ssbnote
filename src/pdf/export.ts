@@ -1,6 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { BlendMode, LineCapStyle, PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import type { LinkObject, Page, TextObject } from '../core/model';
+import { boxFrame } from '../render/box';
 import { HL_ALPHA, highlightPath, penPath } from '../render/ink';
 import { paperSpec } from '../render/paper';
 import { LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines } from '../render/text';
@@ -94,6 +95,9 @@ export async function exportPdf(pages: Page[], env: ExportEnv, onProgress: (done
     for (const o of p.objects) {
       if (o.type === 'image') {
         page.drawImage(await embedImage(o.assetId), { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h });
+      } else if (o.type === 'box') {
+        const b = boxFrame(o);
+        page.drawRectangle({ x: b.x, y: H - b.y - b.h, width: b.w, height: b.h, borderColor: color(o.color), borderWidth: b.line });
       } else if (o.type === 'text') {
         const f = await ensureFont();
         const chars = [...o.text.replace(/\t/g, '    ')];

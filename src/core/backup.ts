@@ -66,8 +66,9 @@ function validatePage(p: Page, notebookId: string, assets: Set<string>): void {
   if (!Array.isArray(p.strokes) || !Array.isArray(p.objects)) fail('페이지 데이터가 올바르지 않습니다.');
   for (const s of p.strokes) if (!s || !Array.isArray(s.points) || s.points.length % 3 || !s.points.every(isNum) || !isNum(s.size)) fail('필기 데이터가 손상되었습니다.');
   for (const o of p.objects) {
-    if (!o || !['text', 'image', 'link'].includes(o.type) || ![o.x, o.y, o.w, o.h].every(isNum)) fail('객체 데이터가 손상되었습니다.');
+    if (!o || !['text', 'image', 'link', 'box'].includes(o.type) || ![o.x, o.y, o.w, o.h].every(isNum)) fail('객체 데이터가 손상되었습니다.');
     if (o.type === 'text' && (typeof o.text !== 'string' || !isNum(o.fontSize))) fail('텍스트 데이터가 손상되었습니다.');
+    if (o.type === 'box' && (!isNum(o.lineWidth) || o.lineWidth <= 0 || !/^#[0-9a-f]{6}$/i.test(o.color))) fail('도형 데이터가 손상되었습니다.');
     if (o.type === 'link' && o.url && !/^(https?|mailto):/i.test(o.url)) fail('허용되지 않는 링크 주소가 있습니다.');
   }
   for (const a of assetIdsOf(p)) if (!assets.has(a)) fail('이미지 또는 PDF 자산이 백업에 없습니다.');

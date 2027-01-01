@@ -1,8 +1,10 @@
 import { getAsset } from '../core/db';
-import { uid, type LinkObject, type Page, type PageContent, type PageObject, type Stroke, type TextObject } from '../core/model';
+import { uid, type BoxObject, type LinkObject, type Page, type PageContent, type PageObject, type Stroke, type TextObject } from '../core/model';
 import { FastPen, intersect, subtract, type Box, type PenArea } from '../input/fastPen';
 import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter';
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
+import { BOX_MIN, boxFrame, boxFromDrag, hitObject } from '../render/box';
+import { drawBoxObject } from '../render/page';
 import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
 import { drawPaper, ruledTextBox } from '../render/paper';
 import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines, layoutText, toggleInline, type InlineMark } from '../render/text';
@@ -32,7 +34,8 @@ type Op =
   | { type: 'lasso'; path: Pt[] }
   | { type: 'moveInk'; start: Pt; dx: number; dy: number }
   | { type: 'object'; start: Pt; orig: PageObject; current: PageObject; resize: boolean; moved: boolean; wasSelected: boolean }
-  | { type: 'place'; start: Pt };
+  | { type: 'place'; start: Pt }
+  | { type: 'box'; start: Pt; box: BoxObject };
 
 const HANDLE = 22; // 크기 조절 손잡이 판정 반경(화면 px)
 const UNDERLINE_CSS = `text-decoration:underline;text-decoration-skip-ink:none;text-underline-offset:${UNDERLINE_OFFSET}em;text-decoration-thickness:${UNDERLINE_WIDTH}em`;
@@ -322,6 +325,7 @@ export class Stage {
     const op = this.op;
     for (const s of this.pending) drawStroke(ctx, s);
     if (op?.type === 'ink') drawStroke(ctx, op.stroke, true);
+    if (op?.type === 'box') { if (op.box.w && op.box.h) drawBoxObject(ctx, op.box); return; }
     ctx.strokeStyle = '#1f5fbf';
     ctx.lineWidth = 1.5 * px;
     if (op?.type === 'erase') {
@@ -377,6 +381,7 @@ export class Stage {
   }
   private styleObject(el: HTMLElement, o: PageObject): void {
     Object.assign(el.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px` });
+    if (o.type === 'box') el.style.border = `${boxFrame(o).line}px solid ${o.color}`;
     if (o.type === 'text') {
       Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: '400', textShadow: '' });
       el.replaceChildren(...layoutStyledLines(o).lines.map((spans) =>
@@ -537,7 +542,7 @@ export class Stage {
     return { id: e.pointerId, type, x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now(), width: e.width, height: e.height };
   }
   private objectAt(p: Pt): PageObject | undefined {
-    return [...this.page!.objects].reverse().find((o) => p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h);
+    return hitObject(this.page!.objects, p, this.view.scale);
   }
   private onHandle(s: Pt): boolean {
     const o = this.page!.objects.find((x) => x.id === this.selectedObject);
@@ -562,7 +567,7 @@ export class Stage {
     if (this.readonly || this.mode === 'read') return false;
     if (i.type === 'mouse' && e.button !== 0) return false;
     if (this.mode === 'pen') return i.type === 'pen' || !this.arbiter.config.penOnly;
-    if (this.tool === 'text') return true;
+    if (this.tool === 'text' || this.tool === 'box') return true;
     return this.onHandle(i) || !!this.objectAt(toPage(this.view, i.x, i.y));
   }
 
@@ -711,6 +716,9 @@ export class Stage {
       if (this.onHandle(i)) {
         const o = page.objects.find((x) => x.id === this.selectedObject)!;
         this.op = { type: 'object', start: p, orig: o, current: o, resize: true, moved: false, wasSelected: true };
+      } else if (this.tool === 'box') {
+        // 글 위에서 시작해도 상자를 그린다. 끌지 않고 누르기만 하면 그 객체를 고른다(finishOp)
+        this.op = { type: 'box', start: p, box: { id: uid(), type: 'box', x: p.x, y: p.y, w: 0, h: 0, color: settings.boxColor, lineWidth: settings.boxWidth } };
       } else {
         const o = this.objectAt(p);
         if (o) {
@@ -799,6 +807,8 @@ export class Stage {
       for (const c of events) this.eraseTo(this.pagePoint(c));
     } else if (op.type === 'lasso') {
       op.path.push(p);
+    } else if (op.type === 'box') {
+      Object.assign(op.box, boxFromDrag(op.start, p, this.page!.width, this.page!.height));
     } else if (op.type === 'moveInk') {
       op.dx = p.x - op.start.x; op.dy = p.y - op.start.y;
       this.invalidate('ink');
@@ -816,7 +826,8 @@ export class Stage {
       } else if (o.type === 'text') {
         next = { ...o, w: Math.max(o.fontSize * 2, o.w + dx) };
         next.h = layoutText(next).height;
-      } else next = { ...o, w: Math.max(40, o.w + dx), h: Math.max(20, o.h + dy) };
+      } else if (o.type === 'box') next = { ...o, w: Math.max(BOX_MIN, o.w + dx), h: Math.max(BOX_MIN, o.h + dy) };
+      else next = { ...o, w: Math.max(40, o.w + dx), h: Math.max(20, o.h + dy) };
       op.current = next;
       const node = this.objects.querySelector<HTMLElement>(`[data-id="${o.id}"]`);
       if (node) this.styleObject(node, next);
@@ -852,6 +863,9 @@ export class Stage {
     } else if (op.type === 'object') {
       if (op.moved) this.commit({ objects: this.page.objects.map((o) => (o.id === op.orig.id ? op.current : o)) });
       else if (op.wasSelected && !op.resize && op.orig.type === 'text') this.editText(op.orig);
+    } else if (op.type === 'box') {
+      if (op.box.w >= BOX_MIN && op.box.h >= BOX_MIN) this.addObject(op.box);
+      else this.select(this.objectAt(op.start)?.id ?? null);
     } else if (op.type === 'place') {
       if (this.tool === 'text') {
         const p = this.page;

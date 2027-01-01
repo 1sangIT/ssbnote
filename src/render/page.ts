@@ -1,6 +1,7 @@
 import { getAsset } from '../core/db';
-import type { Page, PageObject, TextObject } from '../core/model';
+import type { BoxObject, Page, PageObject, TextObject } from '../core/model';
 import { renderPdfRegion } from '../pdf/pdfjs';
+import { boxFrame } from './box';
 import { drawStrokes } from './ink';
 import { drawPaper } from './paper';
 import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines } from './text';
@@ -24,8 +25,20 @@ export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): vo
   ctx.restore();
 }
 
+export function drawBoxObject(ctx: CanvasRenderingContext2D, o: BoxObject): void {
+  const f = boxFrame(o);
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineJoin = 'miter';
+  ctx.strokeStyle = o.color;
+  ctx.lineWidth = f.line;
+  ctx.strokeRect(f.x, f.y, f.w, f.h);
+  ctx.restore();
+}
+
 async function drawObject(ctx: CanvasRenderingContext2D, o: PageObject) {
   if (o.type === 'text') drawTextObject(ctx, o);
+  else if (o.type === 'box') drawBoxObject(ctx, o);
   else if (o.type === 'image') {
     const a = await getAsset(o.assetId);
     if (!a) return;

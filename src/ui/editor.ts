@@ -1,6 +1,6 @@
 import { atomicWrite, copyPagesTo, getAsset, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
 import { History } from '../core/history';
-import { clonePage, contentOf, newPage, uid, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
+import { clonePage, contentOf, newPage, uid, type BoxObject, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
 import { moveOutline } from '../core/outline';
@@ -8,11 +8,12 @@ import { looksAutoTitled, outlineTitle, parseRange, safeUrl } from '../core/util
 import { outlineByPage } from '../pdf/import';
 import { openPdf } from '../pdf/pdfjs';
 import { renderPage } from '../render/page';
+import { BOX_WIDTH_RANGE } from '../render/box';
 import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
 import { backupFlow, exportPdfFlow, importPdfFlow, pickFile, prepareImage } from './files';
 import { paperDialog, presetFieldsWithPreview } from './paperDialog';
-import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
+import { BOX_WIDTHS, ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
 import { settingsDialog } from './settingsDialog';
 import { Sidebar } from './sidebar';
 import { Stage } from './stage';
@@ -276,17 +277,19 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       items.push(h('span', { class: 'group' },
         b('선택', () => setTool('edit', 'select'), tool === 'select'),
         b('T 텍스트', () => setTool('edit', 'text'), tool === 'text'),
+        b('□ 상자', () => setTool('edit', 'box'), tool === 'box', { title: '끌어서 빈 상자 그리기' }),
         b('이미지', () => void insertImage()),
         b('카메라', () => void insertImage('environment')),
         b('붙여넣기', () => void pasteClipboard()),
         b('링크', () => void linkDialog())));
+      if (tool === 'box') items.push(swatches(PEN_COLORS, settings.boxColor, (c) => saveSettings({ boxColor: c })), sizes(BOX_WIDTHS, settings.boxWidth, (n) => saveSettings({ boxWidth: n })));
     }
     if (mode !== 'read') {
       const x = histories.get(page().id);
       items.push(h('span', { class: 'group' }, b('↶', () => undo(), undefined, { 'aria-label': '실행 취소', disabled: !x?.canUndo }), b('↷', () => undo(true), undefined, { 'aria-label': '다시 실행', disabled: !x?.canRedo })));
     }
     toolbar.replaceChildren(...items.filter((x): x is HTMLElement => !!x));
-    const names: Partial<Record<Tool, string>> = { pen: '펜', hl: '형광펜', eraser: '지우개', lasso: '올가미', select: '선택', text: '텍스트' };
+    const names: Partial<Record<Tool, string>> = { pen: '펜', hl: '형광펜', eraser: '지우개', lasso: '올가미', select: '선택', text: '텍스트', box: '상자' };
     focusTool.textContent = `${mode === 'read' ? '읽기' : (names[tool] ?? '도구')} ▾`;
     focusPens.forEach((fb, i) => {
       const color = i === settings.penSlot ? settings.penColor : (settings.pens?.[i]?.color ?? '#111111');
@@ -352,6 +355,16 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         button('A−', () => stage.updateSelected({ fontSize: Math.max(6, o.fontSize - 2) } as Partial<TextObject>)),
         button('A+', () => stage.updateSelected({ fontSize: Math.min(96, o.fontSize + 2) } as Partial<TextObject>)),
         ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<TextObject>), { class: 'swatch', style: `--c:${c}`, 'aria-label': n })));
+      if (o.type === 'box') {
+        const thick = (d: number) => {
+          const v = Math.max(BOX_WIDTH_RANGE[0], Math.min(BOX_WIDTH_RANGE[1], Math.round((o.lineWidth + d) * 2) / 2));
+          stage.updateSelected({ lineWidth: v } as Partial<BoxObject>);
+        };
+        buttons.push(h('span', {}, `두께 ${Math.round(o.lineWidth * 10) / 10}`),
+          button('−', () => thick(-0.5), { class: 'icon', 'aria-label': '선 가늘게', disabled: o.lineWidth <= BOX_WIDTH_RANGE[0] }),
+          button('+', () => thick(0.5), { class: 'icon', 'aria-label': '선 굵게', disabled: o.lineWidth >= BOX_WIDTH_RANGE[1] }),
+          ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<BoxObject>), { class: 'swatch', style: `--c:${c}`, 'aria-pressed': String(c === o.color), 'aria-label': n })));
+      }
       if (o.type === 'link') buttons.push(button('열기', () => followLink(o)), button('링크 수정', () => void linkDialog(o)));
       buttons.push(button(o.locked ? '잠금 해제' : '잠금', () => stage.updateSelected({ locked: !o.locked })),
         button('복제', () => stage.duplicateSelection()), button('맨 앞', () => stage.reorderSelected(true)), button('맨 뒤', () => stage.reorderSelected(false)),
