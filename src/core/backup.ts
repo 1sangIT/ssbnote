@@ -68,7 +68,9 @@ function validatePage(p: Page, notebookId: string, assets: Set<string>): void {
   for (const o of p.objects) {
     if (!o || !['text', 'image', 'link', 'box'].includes(o.type) || ![o.x, o.y, o.w, o.h].every(isNum)) fail('객체 데이터가 손상되었습니다.');
     if (o.type === 'text' && (typeof o.text !== 'string' || !isNum(o.fontSize))) fail('텍스트 데이터가 손상되었습니다.');
-    if (o.type === 'box' && (!isNum(o.lineWidth) || o.lineWidth <= 0 || !/^#[0-9a-f]{6}$/i.test(o.color))) fail('도형 데이터가 손상되었습니다.');
+    if (o.type === 'box' && (!isNum(o.lineWidth) || o.lineWidth <= 0 || ![o.color, o.textColor ?? o.color].every((c) => /^#[0-9a-f]{6}$/i.test(c))
+      || ![undefined, 'white', 'tint'].includes(o.fill) || ![o.text, o.pageId].every((v) => v === undefined || typeof v === 'string')
+      || (o.fontSize !== undefined && !(isNum(o.fontSize) && o.fontSize > 0)) || (!!o.text && !o.fontSize))) fail('도형 데이터가 손상되었습니다.');
     if (o.type === 'link' && o.url && !/^(https?|mailto):/i.test(o.url)) fail('허용되지 않는 링크 주소가 있습니다.');
   }
   for (const a of assetIdsOf(p)) if (!assets.has(a)) fail('이미지 또는 PDF 자산이 백업에 없습니다.');
@@ -195,7 +197,7 @@ export async function restoreBackup(parsed: ParsedBackup, mode: 'new' | 'overwri
       for (const p of ps) {
         p.id = ids.get(p.id)!;
         p.notebookId = n.id;
-        for (const o of p.objects) if (o.type === 'link' && o.pageId) o.pageId = ids.get(o.pageId) ?? o.pageId;
+        for (const o of p.objects) if ((o.type === 'link' || o.type === 'box') && o.pageId) o.pageId = ids.get(o.pageId) ?? o.pageId;
       }
       n.pageOrder = n.pageOrder.flatMap((i) => ids.get(i) ?? []);
       n.lastPageId = n.lastPageId ? ids.get(n.lastPageId) : undefined;

@@ -102,6 +102,7 @@ button.icon { min-width: 36px; padding: 6px; }
 .obj { position: absolute; }
 .obj-text { padding: 3px; white-space: pre; }
 .obj-image img { width: 100%; height: 100%; display: block; }
+.obj-box { display: flex; flex-direction: column; justify-content: center; align-items: center; white-space: pre; }
 .obj-link { border: .8px solid var(--accent); color: var(--accent); font-size: 12px; display: flex; align-items: center; padding: 0 6px; overflow: hidden; white-space: nowrap; }
 .text-editor { position: absolute; pointer-events: auto; border: 0; outline: 1px dashed var(--accent); background: #fffffff0; resize: none; overflow: hidden; line-height: 1.35; font-family: inherit; touch-action: auto; white-space: pre-wrap; word-break: break-all; }
 .selbar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px; width: max-content; max-width: calc(100% - 16px); z-index: 4; box-shadow: 0 3px 12px #0002; }
@@ -171,3 +172,4 @@ input[type='password'] { border: 1px solid var(--line); border-radius: 6px; padd
 .pen-slot::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 50%; background: var(--c, #111); border: 1px solid #0006; vertical-align: -1px; }
 .focus-bar .focus-pen { min-width: 40px; }
 .focus-bar .focus-pen::before { margin-right: 3px; }
+.selbar-label { color: var(--muted); font-size: 13px; padding: 0 2px; }

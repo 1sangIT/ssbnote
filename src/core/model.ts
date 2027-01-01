@@ -25,8 +25,16 @@ interface BaseObject { id: string; x: number; y: number; w: number; h: number; l
 export interface TextObject extends BaseObject { type: 'text'; text: string; fontSize: number; color: string; bold?: boolean; underline?: boolean }
 export interface ImageObject extends BaseObject { type: 'image'; assetId: string }
 export interface LinkObject extends BaseObject { type: 'link'; label: string; url?: string; pageId?: string }
-/** 안이 빈 상자 도형. 선은 x·y·w·h 안쪽으로 lineWidth만큼 그린다 */
-export interface BoxObject extends BaseObject { type: 'box'; color: string; lineWidth: number }
+export type BoxFill = 'white' | 'tint';
+/** 상자 도형. 선은 x·y·w·h 안쪽으로 lineWidth만큼 그리고, 글은 가운데에 놓는다 */
+export interface BoxObject extends BaseObject {
+  type: 'box'; color: string; lineWidth: number;
+  /** 없으면 비어 있다. tint는 테두리 색을 옅게 한 색 */
+  fill?: BoxFill;
+  text?: string; fontSize?: number; textColor?: string; bold?: boolean; underline?: boolean;
+  /** 읽기 모드에서 누르면 갈 페이지(번호가 아니라 ID라서 순서가 바뀌어도 따라간다) */
+  pageId?: string;
+}
 export type PageObject = TextObject | ImageObject | LinkObject | BoxObject;
 
 /** 실행 취소 대상이 되는 페이지 내용 */
@@ -134,7 +142,7 @@ export function resizeContent(c: PageContent, width: number, height: number): Pa
     })),
     objects: c.objects.map((o) => ({
       ...o, x: o.x * k + dx, y: o.y * k + dy, w: o.w * k, h: o.h * k,
-      ...(o.type === 'text' ? { fontSize: o.fontSize * k } : o.type === 'box' ? { lineWidth: o.lineWidth * k } : {}),
+      ...(o.type === 'text' ? { fontSize: o.fontSize * k } : o.type === 'box' ? { lineWidth: o.lineWidth * k, ...(o.fontSize ? { fontSize: o.fontSize * k } : {}) } : {}),
     })),
   };
 }

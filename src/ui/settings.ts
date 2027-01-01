@@ -1,3 +1,4 @@
+import type { BoxFill } from '../core/model';
 import { DEFAULT_ARBITER } from '../input/arbiter';
 
 export type Tool = 'pen' | 'hl' | 'eraser' | 'lasso' | 'select' | 'text' | 'box';
@@ -17,6 +18,7 @@ export interface Settings {
   /** 상자 도형의 색과 선 두께 */
   boxColor: string;
   boxWidth: number;
+  boxFill: BoxFill | null;
   eraserMode: 'stroke' | 'partial';
   eraserSize: number;
   eink: boolean;
@@ -40,14 +42,13 @@ export const PEN_COLORS: [string, string][] = [['#111111', '검정'], ['#d92d20'
 export const HL_COLORS: [string, string][] = [['#ffd60a', '노랑'], ['#4ade80', '초록'], ['#f472b6', '분홍']];
 export const PEN_SIZES = [1.6, 3.6, 5];
 export const HL_SIZES = [10, 16, 24];
-export const BOX_WIDTHS = [1, 2.5, 5];
 export const ERASER_SIZES = [6, 12, 24];
 
 const KEY = 'tour-note-settings';
 const defaults: Settings = {
   penOnly: null, palmSize: DEFAULT_ARBITER.palmSize, penColor: PEN_COLORS[0][0], penSize: PEN_SIZES[1],
   pens: [{ color: PEN_COLORS[0][0], size: PEN_SIZES[1] }, { color: PEN_COLORS[1][0], size: PEN_SIZES[1] }], penSlot: 0,
-  hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], boxColor: PEN_COLORS[1][0], boxWidth: BOX_WIDTHS[1], eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, fastInk: true, nativePen: false, sidebar: null,
+  hlColor: HL_COLORS[0][0], hlSize: HL_SIZES[1], boxColor: PEN_COLORS[1][0], boxWidth: 2.5, boxFill: null, eraserMode: 'stroke', eraserSize: ERASER_SIZES[1], eink: false, fastInk: true, nativePen: false, sidebar: null,
   penPressure: false, penButton: 'eraser', twoFingerUndo: true, holdStraight: true, ruler: false,
 };
 

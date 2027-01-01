@@ -1,6 +1,6 @@
 import { atomicWrite, copyPagesTo, getAsset, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
 import { History } from '../core/history';
-import { clonePage, contentOf, newPage, uid, type BoxObject, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
+import { clonePage, contentOf, newPage, uid, type BoxFill, type BoxObject, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
 import { moveOutline } from '../core/outline';
@@ -13,7 +13,7 @@ import { LINE_HEIGHT, TEXT_PAD, layoutText } from '../render/text';
 import { button, confirmDialog, h, menu, modal, promptDialog, run, select, toast } from './dom';
 import { backupFlow, exportPdfFlow, importPdfFlow, pickFile, prepareImage } from './files';
 import { paperDialog, presetFieldsWithPreview } from './paperDialog';
-import { BOX_WIDTHS, ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
+import { ERASER_SIZES, HL_COLORS, HL_SIZES, PEN_COLORS, PEN_SIZES, saveSettings, selectPen, setPenStyle, settings, type Mode, type Tool } from './settings';
 import { settingsDialog } from './settingsDialog';
 import { Sidebar } from './sidebar';
 import { Stage } from './stage';
@@ -156,6 +156,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     swipe: (dir) => { if (dir === 'next' && index === pages.length - 1) void newPageAfterLast(); else go(index + (dir === 'next' ? 1 : -1)); },
     undo: () => undo(),
     follow: (link) => followLink(link),
+    drawn: () => setTool('edit', 'select'), // 그린 상자를 바로 옮기거나 글을 쓸 수 있게
     selection: () => { renderToolbar(); renderSelbar(); },
     notify: (m) => toast(m),
     zoomed: (z) => (zoomLabel.textContent = `${z}%`),
@@ -282,7 +283,6 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         b('카메라', () => void insertImage('environment')),
         b('붙여넣기', () => void pasteClipboard()),
         b('링크', () => void linkDialog())));
-      if (tool === 'box') items.push(swatches(PEN_COLORS, settings.boxColor, (c) => saveSettings({ boxColor: c })), sizes(BOX_WIDTHS, settings.boxWidth, (n) => saveSettings({ boxWidth: n })));
     }
     if (mode !== 'read') {
       const x = histories.get(page().id);
@@ -342,6 +342,50 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     grip.addEventListener('dblclick', () => { selbarPos = null; applySelbarPos(); });
     return grip;
   };
+  const linkName = (o: BoxObject) => {
+    const i = o.pageId ? pages.findIndex((p) => p.id === o.pageId) : -1;
+    return !o.pageId ? '페이지 연결' : i < 0 ? '연결 끊김' : `→ ${i + 1}쪽`;
+  };
+  /** 상자의 두께·테두리 색·채우기. 상자를 그리기 전에는 기본값을, 고른 상자가 있으면 그 상자까지 바꾼다 */
+  function boxStyle(o?: BoxObject): HTMLElement[] {
+    const now = o ?? { color: settings.boxColor, lineWidth: settings.boxWidth, fill: settings.boxFill ?? undefined };
+    const set = (patch: Partial<Pick<BoxObject, 'color' | 'lineWidth' | 'fill'>>) => {
+      const next = { ...now, ...patch };
+      saveSettings({ boxColor: next.color, boxWidth: next.lineWidth, boxFill: next.fill ?? null });
+      if (o) stage.updateSelected(patch as Partial<BoxObject>); else renderSelbar();
+    };
+    const [min, max] = BOX_WIDTH_RANGE;
+    const thick = (d: number) => set({ lineWidth: Math.max(min, Math.min(max, Math.round((now.lineWidth + d) * 2) / 2)) });
+    return [
+      h('span', { class: 'group' }, h('span', { class: 'selbar-label' }, `두께 ${Math.round(now.lineWidth * 10) / 10}`),
+        button('−', () => thick(-0.5), { class: 'icon', 'aria-label': '선 가늘게', disabled: now.lineWidth <= min }),
+        button('+', () => thick(0.5), { class: 'icon', 'aria-label': '선 굵게', disabled: now.lineWidth >= max }),
+        ...PEN_COLORS.map(([c, n]) => button('', () => set({ color: c }), { class: 'swatch', style: `--c:${c}`, 'aria-pressed': String(c === now.color), 'aria-label': `테두리 ${n}` }))),
+      h('span', { class: 'group' }, h('span', { class: 'selbar-label' }, '안쪽'),
+        ...([[undefined, '비움'], ['white', '흰색'], ['tint', '연한 색']] as [BoxFill | undefined, string][]).map(([v, n]) =>
+          button(n, () => set({ fill: v }), { 'aria-pressed': String(v === now.fill), 'aria-label': `안쪽 ${n}` }))),
+    ];
+  }
+  function boxTextStyle(o: BoxObject): HTMLElement[] {
+    const set = (patch: Partial<BoxObject>) => stage.updateSelected(patch as Partial<PageObject>);
+    const size = o.fontSize ?? 14;
+    return [h('span', { class: 'group' }, h('span', { class: 'selbar-label' }, '글자'),
+      button('B', () => { if (!stage.toggleSelection('**')) set({ bold: !o.bold }); }, { style: 'font-weight:700', 'aria-pressed': String(!!o.bold), 'aria-label': '굵게' }),
+      button('U', () => { if (!stage.toggleSelection('__')) set({ underline: !o.underline }); }, { style: 'text-decoration:underline', 'aria-pressed': String(!!o.underline), 'aria-label': '밑줄' }),
+      button('A−', () => set({ fontSize: Math.max(4, size - 2) })), button('A+', () => set({ fontSize: Math.min(96, size + 2) })),
+      ...PEN_COLORS.map(([c, n]) => button('', () => set({ textColor: c }), { class: 'swatch', style: `--c:${c}`, 'aria-pressed': String(c === (o.textColor ?? '#111111')), 'aria-label': `글자 ${n}` })))];
+  }
+  async function boxLinkDialog(o: BoxObject) {
+    if (readonly) return;
+    const p = page();
+    const target = pageSelect('(연결 안 함)', o.pageId);
+    const ok = await modal('페이지 연결', [h('label', { class: 'field' }, '이 상자를 누르면 갈 페이지', target),
+      h('p', { class: 'muted' }, '읽기 모드에서 상자를 누르면 그 페이지로 갑니다. 페이지 순서가 바뀌어도 연결은 유지됩니다.')],
+      [{ label: '취소', value: '' }, { label: '확인', value: 'ok', primary: true }]).result;
+    if (!ok || page() !== p) return;
+    stage.selectedObject = o.id;
+    stage.updateSelected({ pageId: target.value || undefined } as Partial<PageObject>);
+  }
   function renderSelbar() {
     const buttons: HTMLElement[] = [];
     const o = stage.mode === 'edit' ? stage.currentObject() : undefined;
@@ -355,21 +399,14 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         button('A−', () => stage.updateSelected({ fontSize: Math.max(6, o.fontSize - 2) } as Partial<TextObject>)),
         button('A+', () => stage.updateSelected({ fontSize: Math.min(96, o.fontSize + 2) } as Partial<TextObject>)),
         ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<TextObject>), { class: 'swatch', style: `--c:${c}`, 'aria-label': n })));
-      if (o.type === 'box') {
-        const thick = (d: number) => {
-          const v = Math.max(BOX_WIDTH_RANGE[0], Math.min(BOX_WIDTH_RANGE[1], Math.round((o.lineWidth + d) * 2) / 2));
-          stage.updateSelected({ lineWidth: v } as Partial<BoxObject>);
-        };
-        buttons.push(h('span', {}, `두께 ${Math.round(o.lineWidth * 10) / 10}`),
-          button('−', () => thick(-0.5), { class: 'icon', 'aria-label': '선 가늘게', disabled: o.lineWidth <= BOX_WIDTH_RANGE[0] }),
-          button('+', () => thick(0.5), { class: 'icon', 'aria-label': '선 굵게', disabled: o.lineWidth >= BOX_WIDTH_RANGE[1] }),
-          ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<BoxObject>), { class: 'swatch', style: `--c:${c}`, 'aria-pressed': String(c === o.color), 'aria-label': n })));
-      }
+      if (o.type === 'box') buttons.push(button('글쓰기', () => stage.editBox(o)), button(linkName(o), () => void boxLinkDialog(o), { title: '읽기 모드에서 누르면 갈 페이지' }),
+        ...boxStyle(o), ...(o.text ? boxTextStyle(o) : []));
       if (o.type === 'link') buttons.push(button('열기', () => followLink(o)), button('링크 수정', () => void linkDialog(o)));
       buttons.push(button(o.locked ? '잠금 해제' : '잠금', () => stage.updateSelected({ locked: !o.locked })),
         button('복제', () => stage.duplicateSelection()), button('맨 앞', () => stage.reorderSelected(true)), button('맨 뒤', () => stage.reorderSelected(false)),
         button('삭제', () => stage.deleteSelection(), { class: 'danger', disabled: o.locked }));
     }
+    if (!buttons.length && stage.mode === 'edit' && stage.tool === 'box') buttons.push(...boxStyle());
     if (buttons.length) selbar.replaceChildren(makeSelbarDrag(), ...buttons);
     else selbar.replaceChildren();
     selbar.hidden = !buttons.length || readonly;
@@ -427,12 +464,14 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
       toast('클립보드에 붙여넣을 이미지나 글이 없습니다.');
     } catch { toast('클립보드를 읽을 수 없습니다. 브라우저 권한을 확인하세요.'); }
   }
+  const pageSelect = (none: string, current?: string) =>
+    select([['', none], ...pages.map((x, i): [string, string] => [x.id, `${i + 1}. ${x.title}`])], current ?? '');
   async function linkDialog(existing?: LinkObject) {
     if (readonly) return;
     const p = page();
     const label = h('input', { type: 'text', value: existing?.label ?? '' });
     const url = h('input', { type: 'url', value: existing?.url ?? '', placeholder: 'https://…' });
-    const target = select([['', '(페이지 링크 아님)'], ...pages.map((x, i): [string, string] => [x.id, `${i + 1}. ${x.title}`])], existing?.pageId ?? '');
+    const target = pageSelect('(페이지 링크 아님)', existing?.pageId);
     const ok = await modal('링크', [h('label', { class: 'field' }, '표시할 이름', label), h('label', { class: 'field' }, '노트북 안의 페이지', target), h('label', { class: 'field' }, '또는 웹 주소', url)],
       [{ label: '취소', value: '' }, { label: '확인', value: 'ok', primary: true }]).result;
     if (!ok || page() !== p) return;
@@ -444,7 +483,7 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     if (existing) { stage.selectedObject = existing.id; stage.updateSelected(patch as Partial<PageObject>); }
     else stage.addObject({ id: uid(), type: 'link', x: p.width * 0.1, y: p.height * 0.1, w: Math.min(p.width * 0.8, 220), h: 18 * LINE_HEIGHT + TEXT_PAD * 2, ...patch });
   }
-  function followLink(l: LinkObject) {
+  function followLink(l: { pageId?: string; url?: string }) {
     if (l.pageId) goId(l.pageId);
     else { const u = l.url && safeUrl(l.url); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }
   }

@@ -141,12 +141,12 @@ export const browserExportEnv: ExportEnv = {
     return new Uint8Array(await r.arrayBuffer());
   },
   rasterPdfPage: async (page) => bytes(await canvasBlob(await renderPage({ ...page, objects: [], strokes: [] }, 2, 'main'))),
-  rasterText: async (o) => {
+  rasterText: async (o, center) => {
     const c = document.createElement('canvas');
     c.width = Math.ceil(o.w * 3); c.height = Math.ceil(o.h * 3);
     const ctx = c.getContext('2d')!;
     ctx.scale(3, 3); ctx.translate(-o.x, -o.y);
-    drawTextObject(ctx, o);
+    drawTextObject(ctx, o, center);
     return bytes(await canvasBlob(c));
   },
 };

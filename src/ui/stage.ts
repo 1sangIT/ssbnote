@@ -3,7 +3,7 @@ import { uid, type BoxObject, type LinkObject, type Page, type PageContent, type
 import { FastPen, intersect, subtract, type Box, type PenArea } from '../input/fastPen';
 import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter';
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
-import { BOX_MIN, boxFrame, boxFromDrag, hitObject } from '../render/box';
+import { BOX_MIN, boxFill, boxFontSize, boxFrame, boxFromDrag, boxText, fitBoxFont, hitObject } from '../render/box';
 import { drawBoxObject } from '../render/page';
 import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
 import { drawPaper, ruledTextBox } from '../render/paper';
@@ -19,7 +19,9 @@ export interface StageCallbacks {
   settled?: () => void;
   swipe: (dir: 'next' | 'prev') => void;
   undo?: () => void;
-  follow: (link: LinkObject) => void;
+  follow: (link: LinkObject | BoxObject) => void;
+  /** 상자를 하나 그렸다 */
+  drawn?: () => void;
   selection: () => void;
   notify: (message: string) => void;
   zoomed?: (percent: number) => void;
@@ -77,7 +79,7 @@ export class Stage {
   private detail: { key: string; canvas: HTMLCanvasElement; region: Region } | null = null;
   private pdfTimer: ReturnType<typeof setTimeout> | undefined;
   private urls = new Map<string, Promise<string>>();
-  private editing: { id: string; area: HTMLTextAreaElement; original: TextObject; isNew: boolean; timer?: ReturnType<typeof setTimeout>; drafted?: boolean } | null = null;
+  private editing: { id: string; area: HTMLTextAreaElement; original: TextObject; isNew: boolean; box?: BoxObject; timer?: ReturnType<typeof setTimeout>; drafted?: boolean } | null = null;
   private rendered: { objects: PageObject[]; editing?: string } | null = null;
   private abort = new AbortController();
   private observer: ResizeObserver;
@@ -381,14 +383,25 @@ export class Stage {
   }
   private styleObject(el: HTMLElement, o: PageObject): void {
     Object.assign(el.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px` });
-    if (o.type === 'box') el.style.border = `${boxFrame(o).line}px solid ${o.color}`;
+    if (o.type === 'box') {
+      Object.assign(el.style, { border: `${boxFrame(o).line}px solid ${o.color}`, background: boxFill(o) ?? '' });
+      el.replaceChildren();
+      if (o.text && this.editing?.id !== o.id) { // 편집 중에는 입력 칸이 글을 보여 준다
+        const t = boxText(o);
+        Object.assign(el.style, { fontSize: `${t.fontSize}px`, color: t.color });
+        el.append(...this.textLines(t));
+      }
+    }
     if (o.type === 'text') {
       Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: '400', textShadow: '' });
-      el.replaceChildren(...layoutStyledLines(o).lines.map((spans) =>
-        h('div', {}, ...(spans.length
-          ? spans.map((sp) => (sp.bold || sp.underline ? h('span', { style: (sp.bold ? 'font-weight:700;text-shadow:0.45px 0 0 currentColor;' : '') + (sp.underline ? UNDERLINE_CSS : '') }, sp.text) : sp.text))
-          : ['\u00a0']))));
+      el.replaceChildren(...this.textLines(o));
     }
+  }
+  private textLines(o: TextObject): HTMLElement[] {
+    return layoutStyledLines(o).lines.map((spans) =>
+      h('div', {}, ...(spans.length
+        ? spans.map((sp) => (sp.bold || sp.underline ? h('span', { style: (sp.bold ? 'font-weight:700;text-shadow:0.45px 0 0 currentColor;' : '') + (sp.underline ? UNDERLINE_CSS : '') }, sp.text) : sp.text))
+        : ['\u00a0'])));
   }
   private renderObjects(): void {
     if (!this.page) return;
@@ -403,7 +416,7 @@ export class Stage {
         el.append(img);
       } else if (o.type === 'link') el.append(o.label);
       this.styleObject(el, o);
-      if (this.editing?.id === o.id) el.hidden = true;
+      if (this.editing?.id === o.id && o.type !== 'box') el.hidden = true;
       return el;
     });
     Object.assign(this.objects.style, { fontFamily: `${FONT_FAMILY}, sans-serif`, lineHeight: String(LINE_HEIGHT) });
@@ -412,13 +425,30 @@ export class Stage {
   }
 
   // ---------- 텍스트 편집 ----------
-  editText(o: TextObject, isNew = false): void {
+  /** 상자 안에 글을 쓴다. 글자는 상자에 들어가도록 자동으로 작아진다 */
+  editBox(o: BoxObject): void {
+    if (!this.page) return;
+    const box = { ...o, text: o.text ?? '', fontSize: o.fontSize ?? boxFontSize(o, this.page.width), textColor: o.textColor ?? '#111111' };
+    this.editText({ ...boxText(box), locked: o.locked }, false, box);
+  }
+  private boxWith(box: BoxObject, text: string): BoxObject {
+    const next = { ...box, text };
+    return { ...next, fontSize: fitBoxFont(next) };
+  }
+  editText(o: TextObject, isNew = false, box?: BoxObject): void {
     if (this.readonly || o.locked) return;
     this.finishText();
     const area = h('textarea', { class: 'text-editor', spellcheck: 'false', 'aria-label': '텍스트 상자' });
     area.value = o.text;
     Object.assign(area.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '', textDecoration: o.underline ? 'underline' : '', padding: `${TEXT_PAD}px` });
-    const grow = () => { area.style.height = `${Math.max(layoutText({ ...o, text: area.value }).height, area.scrollHeight)}px`; };
+    if (box) Object.assign(area.style, { textAlign: 'center', background: box.fill ? 'transparent' : '' });
+    const grow = () => {
+      if (box) {
+        const t = boxText(this.boxWith(box, area.value));
+        Object.assign(area.style, { fontSize: `${t.fontSize}px`, top: `${t.y}px`, height: `${t.h}px` });
+        return;
+      }
+ area.style.height = `${Math.max(layoutText({ ...o, text: area.value }).height, area.scrollHeight)}px`; };
     area.addEventListener('input', () => {
       area.style.height = '0'; grow();
       const e = this.editing;
@@ -427,6 +457,11 @@ export class Stage {
       e.timer = setTimeout(() => {
         if (this.editing !== e || !this.page) return;
         e.drafted = true;
+        if (e.box) {
+          const next = area.value.trim() ? this.boxWith(e.box, area.value) : { ...e.box, text: undefined };
+          this.cb.draft?.(this.page.objects.map((x) => (x.id === e.id ? next : x)));
+          return;
+        }
         const next: TextObject = { ...e.original, text: area.value };
         next.h = layoutText(next).height;
         const others = this.page.objects.filter((x) => x.id !== e.id);
@@ -441,7 +476,7 @@ export class Stage {
       e.stopPropagation();
     });
     area.addEventListener('blur', () => this.finishText());
-    this.editing = { id: o.id, area, original: o, isNew };
+    this.editing = { id: o.id, area, original: o, isNew, box };
     this.selectedObject = o.id;
     this.renderObjects();
     grow();
@@ -466,6 +501,15 @@ export class Stage {
     this.editing = null;
     clearTimeout(e.timer);
     const text = e.area.value.replace(/\r\n/g, '\n');
+    if (e.box) {
+      // 글을 다 지워도 상자는 남긴다
+      if (text !== e.original.text) {
+        const next = text.trim() ? this.boxWith(e.box, text) : { ...e.box, text: undefined };
+        this.commit({ objects: this.page.objects.map((o) => (o.id === e.id ? next : o)) });
+      } else { if (e.drafted) this.cb.draft?.(this.page.objects); this.renderObjects(); }
+      this.invalidate('live');
+      return;
+    }
     const next: TextObject = { ...e.original, text };
     next.h = layoutText(next).height;
     const exists = this.page.objects.some((o) => o.id === e.id);
@@ -700,7 +744,11 @@ export class Stage {
     }
   }
   private tap(p: Pt): void {
-    if (this.mode === 'read') { const o = this.objectAt(p); if (o?.type === 'link') this.cb.follow(o); }
+    if (this.mode === 'read') {
+      // 연결된 것만 찾는다. 연결 없는 상자가 위에 겹쳐 있어도 아래 링크를 누를 수 있다
+      const o = hitObject(this.page!.objects.filter((x) => x.type === 'link' || (x.type === 'box' && x.pageId)), p, this.view.scale);
+      if (o?.type === 'link' || o?.type === 'box') this.cb.follow(o);
+    }
     else if (this.mode === 'edit' && this.selectedObject) this.select(null);
   }
 
@@ -718,7 +766,7 @@ export class Stage {
         this.op = { type: 'object', start: p, orig: o, current: o, resize: true, moved: false, wasSelected: true };
       } else if (this.tool === 'box') {
         // 글 위에서 시작해도 상자를 그린다. 끌지 않고 누르기만 하면 그 객체를 고른다(finishOp)
-        this.op = { type: 'box', start: p, box: { id: uid(), type: 'box', x: p.x, y: p.y, w: 0, h: 0, color: settings.boxColor, lineWidth: settings.boxWidth } };
+        this.op = { type: 'box', start: p, box: { id: uid(), type: 'box', x: p.x, y: p.y, w: 0, h: 0, color: settings.boxColor, lineWidth: settings.boxWidth, ...(settings.boxFill ? { fill: settings.boxFill } : {}) } };
       } else {
         const o = this.objectAt(p);
         if (o) {
@@ -863,8 +911,9 @@ export class Stage {
     } else if (op.type === 'object') {
       if (op.moved) this.commit({ objects: this.page.objects.map((o) => (o.id === op.orig.id ? op.current : o)) });
       else if (op.wasSelected && !op.resize && op.orig.type === 'text') this.editText(op.orig);
+      else if (op.wasSelected && !op.resize && op.orig.type === 'box') this.editBox(op.orig);
     } else if (op.type === 'box') {
-      if (op.box.w >= BOX_MIN && op.box.h >= BOX_MIN) this.addObject(op.box);
+      if (op.box.w >= BOX_MIN && op.box.h >= BOX_MIN) { this.addObject(op.box); this.cb.drawn?.(); }
       else this.select(this.objectAt(op.start)?.id ?? null);
     } else if (op.type === 'place') {
       if (this.tool === 'text') {

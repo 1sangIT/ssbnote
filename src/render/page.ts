@@ -1,20 +1,22 @@
 import { getAsset } from '../core/db';
 import type { BoxObject, Page, PageObject, TextObject } from '../core/model';
 import { renderPdfRegion } from '../pdf/pdfjs';
-import { boxFrame } from './box';
+import { boxFill, boxFrame, boxText } from './box';
 import { drawStrokes } from './ink';
 import { drawPaper } from './paper';
 import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines } from './text';
 
-export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): void {
+export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject, center = false): void {
   ctx.save();
   ctx.fillStyle = o.color;
   ctx.textBaseline = 'alphabetic';
   layoutStyledLines(o).lines.forEach((spans, n) => {
+    const font = (bold: boolean) => `${bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
     let x = o.x + TEXT_PAD;
+    if (center) x = o.x + (o.w - spans.reduce((w, sp) => { ctx.font = font(sp.bold); return w + ctx.measureText(sp.text).width; }, 0)) / 2;
     const y = o.y + TEXT_PAD + n * o.fontSize * LINE_HEIGHT + o.fontSize * ((LINE_HEIGHT - 1.448) / 2 + 1.16);
     for (const sp of spans) {
-      ctx.font = `${sp.bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
+      ctx.font = font(sp.bold);
       ctx.fillText(sp.text, x, y);
       if (sp.bold) ctx.fillText(sp.text, x + Math.max(0.3, o.fontSize * 0.025), y);
       const w = ctx.measureText(sp.text).width;
@@ -26,14 +28,16 @@ export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): vo
 }
 
 export function drawBoxObject(ctx: CanvasRenderingContext2D, o: BoxObject): void {
-  const f = boxFrame(o);
+  const f = boxFrame(o), fill = boxFill(o);
   ctx.save();
   ctx.setLineDash([]);
+  if (fill) { ctx.fillStyle = fill; ctx.fillRect(o.x, o.y, o.w, o.h); }
   ctx.lineJoin = 'miter';
   ctx.strokeStyle = o.color;
   ctx.lineWidth = f.line;
   ctx.strokeRect(f.x, f.y, f.w, f.h);
   ctx.restore();
+  if (o.text) drawTextObject(ctx, boxText(o), true);
 }
 
 async function drawObject(ctx: CanvasRenderingContext2D, o: PageObject) {
