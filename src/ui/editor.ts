@@ -347,7 +347,8 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
         button('복제', () => stage.duplicateSelection()), button('삭제', () => stage.deleteSelection(), { class: 'danger' }));
     } else if (o) {
       if (o.type === 'text') buttons.push(button('글 편집', () => stage.editText(o)),
-        button('B', () => { if (!stage.toggleSelectionBold()) stage.updateSelected({ bold: !o.bold } as Partial<TextObject>); }, { style: 'font-weight:700', 'aria-pressed': String(!!o.bold), 'aria-label': '굵게', title: '굵게 (선택 영역 또는 상자 전체 · Ctrl+B)' }),
+        button('B', () => { if (!stage.toggleSelection('**')) stage.updateSelected({ bold: !o.bold } as Partial<TextObject>); }, { style: 'font-weight:700', 'aria-pressed': String(!!o.bold), 'aria-label': '굵게', title: '굵게 (선택 영역 또는 상자 전체 · Ctrl+B)' }),
+        button('U', () => { if (!stage.toggleSelection('__')) stage.updateSelected({ underline: !o.underline } as Partial<TextObject>); }, { style: 'text-decoration:underline', 'aria-pressed': String(!!o.underline), 'aria-label': '밑줄', title: '밑줄 (선택 영역 또는 상자 전체 · Ctrl+U)' }),
         button('A−', () => stage.updateSelected({ fontSize: Math.max(6, o.fontSize - 2) } as Partial<TextObject>)),
         button('A+', () => stage.updateSelected({ fontSize: Math.min(96, o.fontSize + 2) } as Partial<TextObject>)),
         ...PEN_COLORS.map(([c, n]) => button('', () => stage.updateSelected({ color: c } as Partial<TextObject>), { class: 'swatch', style: `--c:${c}`, 'aria-label': n })));

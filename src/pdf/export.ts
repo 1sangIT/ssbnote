@@ -3,7 +3,7 @@ import { BlendMode, LineCapStyle, PDFDocument, PDFName, PDFString, rgb, type PDF
 import type { LinkObject, Page, TextObject } from '../core/model';
 import { HL_ALPHA, highlightPath, penPath } from '../render/ink';
 import { paperSpec } from '../render/paper';
-import { LINE_HEIGHT, TEXT_PAD, layoutStyledLines } from '../render/text';
+import { LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines } from '../render/text';
 
 export interface ExportEnv {
   loadAsset: (id: string) => Promise<{ data: Uint8Array; mime: string }>;
@@ -114,7 +114,9 @@ export async function exportPdf(pages: Page[], env: ExportEnv, onProgress: (done
             if (!sp.text) continue;
             page.drawText(sp.text, { x, y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
             if (sp.bold) page.drawText(sp.text, { x: x + Math.max(0.3, o.fontSize * 0.025), y: H - baseline, size: o.fontSize, font: f, color: color(o.color) });
-            x += f.widthOfTextAtSize(sp.text, o.fontSize);
+            const w = f.widthOfTextAtSize(sp.text, o.fontSize);
+            if (sp.underline) page.drawRectangle({ x, y: H - baseline - o.fontSize * (UNDERLINE_OFFSET + UNDERLINE_WIDTH), width: w, height: o.fontSize * UNDERLINE_WIDTH, color: color(o.color) });
+            x += w;
           }
         });
       } else await drawLink(page, o, H);

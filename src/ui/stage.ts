@@ -5,7 +5,7 @@ import { PointerArbiter, type Action, type PointerInput } from '../input/arbiter
 import { renderPdfRegion, type Region } from '../pdf/pdfjs';
 import { detectShapePoints, drawStroke, drawStrokes, erase, lassoSelect, linePoints, pointInPolygon, strokesBounds, translateStroke, type Pt } from '../render/ink';
 import { drawPaper, ruledTextBox } from '../render/paper';
-import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutStyledLines, layoutText } from '../render/text';
+import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines, layoutText, toggleInline, type InlineMark } from '../render/text';
 import { clampView, fitView, recenter, toPage, toScreen, zoomAt, type View } from '../render/view';
 import { h } from './dom';
 import { saveSettings, settings, type Mode, type Tool } from './settings';
@@ -35,6 +35,7 @@ type Op =
   | { type: 'place'; start: Pt };
 
 const HANDLE = 22; // 크기 조절 손잡이 판정 반경(화면 px)
+const UNDERLINE_CSS = `text-decoration:underline;text-decoration-skip-ink:none;text-underline-offset:${UNDERLINE_OFFSET}em;text-decoration-thickness:${UNDERLINE_WIDTH}em`;
 /** E-Ink: 펜이 이만큼 쉬면 화면을 한 번에 정리한다 */
 export const SETTLE_MS = 1200;
 /** 비우즈 빠른 펜: 펜이 쉬고 이만큼 지나면 미리보기를 지운다. 전자종이에 진짜 획이 나타날 시간을 준다 */
@@ -380,7 +381,7 @@ export class Stage {
       Object.assign(el.style, { fontSize: `${o.fontSize}px`, color: o.color, fontWeight: '400', textShadow: '' });
       el.replaceChildren(...layoutStyledLines(o).lines.map((spans) =>
         h('div', {}, ...(spans.length
-          ? spans.map((sp) => (sp.bold ? h('strong', { style: 'font-weight:700;text-shadow:0.45px 0 0 currentColor' }, sp.text) : sp.text))
+          ? spans.map((sp) => (sp.bold || sp.underline ? h('span', { style: (sp.bold ? 'font-weight:700;text-shadow:0.45px 0 0 currentColor;' : '') + (sp.underline ? UNDERLINE_CSS : '') }, sp.text) : sp.text))
           : ['\u00a0']))));
     }
   }
@@ -411,7 +412,7 @@ export class Stage {
     this.finishText();
     const area = h('textarea', { class: 'text-editor', spellcheck: 'false', 'aria-label': '텍스트 상자' });
     area.value = o.text;
-    Object.assign(area.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '', padding: `${TEXT_PAD}px` });
+    Object.assign(area.style, { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, fontSize: `${o.fontSize}px`, color: o.color, fontWeight: o.bold ? '700' : '400', textShadow: o.bold ? '0.45px 0 0 currentColor' : '', textDecoration: o.underline ? 'underline' : '', padding: `${TEXT_PAD}px` });
     const grow = () => { area.style.height = `${Math.max(layoutText({ ...o, text: area.value }).height, area.scrollHeight)}px`; };
     area.addEventListener('input', () => {
       area.style.height = '0'; grow();
@@ -430,7 +431,8 @@ export class Stage {
     area.setAttribute('inputmode', 'text');
     area.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') area.blur();
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.toggleSelectionBold(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); this.toggleSelection('**'); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'u') { e.preventDefault(); this.toggleSelection('__'); }
       e.stopPropagation();
     });
     area.addEventListener('blur', () => this.finishText());
@@ -441,32 +443,15 @@ export class Stage {
     area.focus({ preventScroll: true });
     this.invalidate('live');
   }
-  /** 편집 중인 텍스트 상자에서 드래그 선택한 부분만 **굵게** 토글. 선택 영역이 있으면 true 반환. */
-  toggleSelectionBold(): boolean {
-    const e = this.editing;
-    if (!e) return false;
-    const a = e.area;
-    const s = a.selectionStart ?? 0, end = a.selectionEnd ?? 0;
-    if (s === end) return false;
-    const v = a.value;
-    const sel = v.slice(s, end);
-    let next: string;
-    let ns = s, ne = end;
-    if (v.slice(Math.max(0, s - 2), s) === '**' && v.slice(end, end + 2) === '**') {
-      next = v.slice(0, s - 2) + sel + v.slice(end + 2);
-      ns = s - 2; ne = end - 2;
-    } else if (sel.startsWith('**') && sel.endsWith('**') && sel.length > 4) {
-      const inner = sel.slice(2, -2);
-      next = v.slice(0, s) + inner + v.slice(end);
-      ns = s; ne = s + inner.length;
-    } else {
-      const wrapped = sel.split('\n').map((ln) => (ln.trim() ? `**${ln}**` : ln)).join('\n');
-      next = v.slice(0, s) + wrapped + v.slice(end);
-      ns = s; ne = s + wrapped.length;
-    }
-    a.value = next;
+  /** 편집 중인 텍스트 상자에서 드래그 선택한 부분만 **굵게** 또는 __밑줄__ 토글. 선택 영역이 있으면 true 반환. */
+  toggleSelection(mark: InlineMark): boolean {
+    const a = this.editing?.area;
+    if (!a || a.selectionStart === a.selectionEnd) return false;
+    const r = toggleInline(a.value, a.selectionStart, a.selectionEnd, mark);
+    if (!r) return true;
+    a.value = r.value;
     a.focus({ preventScroll: true });
-    a.setSelectionRange(ns, ne);
+    a.setSelectionRange(r.start, r.end);
     a.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   }

@@ -3,7 +3,7 @@ import type { Page, PageObject, TextObject } from '../core/model';
 import { renderPdfRegion } from '../pdf/pdfjs';
 import { drawStrokes } from './ink';
 import { drawPaper } from './paper';
-import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, layoutStyledLines } from './text';
+import { FONT_FAMILY, LINE_HEIGHT, TEXT_PAD, UNDERLINE_OFFSET, UNDERLINE_WIDTH, layoutStyledLines } from './text';
 
 export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): void {
   ctx.save();
@@ -16,7 +16,9 @@ export function drawTextObject(ctx: CanvasRenderingContext2D, o: TextObject): vo
       ctx.font = `${sp.bold ? '700 ' : ''}${o.fontSize}px ${FONT_FAMILY}, sans-serif`;
       ctx.fillText(sp.text, x, y);
       if (sp.bold) ctx.fillText(sp.text, x + Math.max(0.3, o.fontSize * 0.025), y);
-      x += ctx.measureText(sp.text).width;
+      const w = ctx.measureText(sp.text).width;
+      if (sp.underline) ctx.fillRect(x, y + o.fontSize * UNDERLINE_OFFSET, w, o.fontSize * UNDERLINE_WIDTH);
+      x += w;
     }
   });
   ctx.restore();

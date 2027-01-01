@@ -1,5 +1,5 @@
 import type { Page } from './model';
-import { stripInlineBold } from '../render/text';
+import { stripInline } from '../render/text';
 
 export interface SearchHit { pageId: string; index: number; field: '제목' | '목차' | '태그' | '본문' | '링크' | 'PDF'; snippet: string }
 
@@ -26,7 +26,7 @@ export function searchPages(pages: Page[], query: string): SearchHit[] {
   pages.forEach((p, index) => {
     const fields: [SearchHit['field'], string][] = [
       ['제목', p.title], ['목차', p.section], ['태그', (p.tags ?? []).map((t) => `#${t}`).join(' ')],
-      ...p.objects.flatMap((o): [SearchHit['field'], string][] => (o.type === 'text' ? [['본문', stripInlineBold(o.text)]] : o.type === 'link' ? [['링크', `${o.label} ${o.url ?? ''}`]] : [])),
+      ...p.objects.flatMap((o): [SearchHit['field'], string][] => (o.type === 'text' ? [['본문', stripInline(o.text)]] : o.type === 'link' ? [['링크', `${o.label} ${o.url ?? ''}`]] : [])),
       ['PDF', p.pdfText],
     ];
     for (const [field, text] of fields) {
