@@ -38,6 +38,18 @@ describe('저장소', () => {
     expect((await getPages(a.n))[0].strokes).toHaveLength(1);
     expect((await getPages(b.n)).every((p) => p.notebookId === b.n.id)).toBe(true);
   });
+  it('복제본과 새 노트로 가져온 백업의 개요는 새 페이지를 가리킨다', async () => {
+    const a = await seed('A');
+    a.n.outline = [{ id: 'o1', title: '개요', pageId: a.page.id }];
+    await atomicWrite([{ store: 'notebooks', put: a.n }]);
+    const copy = await duplicateNotebook(a.n.id, 'A2');
+    expect(copy.outline?.[0].pageId).toBe((await getPages(copy))[0].id);
+    const { blob } = await createBackup([a.n.id]);
+    await restoreBackup(await parseBackup(blob), 'new');
+    const restored = (await listNotebooks()).find((n) => n.name === 'A (복원)')!;
+    expect(restored.outline?.[0].pageId).toBe((await getPages(restored))[0].id);
+    expect((await getNotebook(a.n.id))!.outline?.[0].pageId).toBe(a.page.id);
+  });
   it('다른 노트북으로 페이지 복사', async () => {
     const a = await seed('A'); const b = await seed('B');
     await copyPagesTo([a.page], b.n.id);

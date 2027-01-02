@@ -199,6 +199,7 @@ export async function restoreBackup(parsed: ParsedBackup, mode: 'new' | 'overwri
         p.notebookId = n.id;
         for (const o of p.objects) if ((o.type === 'link' || o.type === 'box') && o.pageId) o.pageId = ids.get(o.pageId) ?? o.pageId;
       }
+      if (n.outline) n.outline = n.outline.map((it) => ({ ...it, pageId: ids.get(it.pageId) ?? it.pageId }));
       n.pageOrder = n.pageOrder.flatMap((i) => ids.get(i) ?? []);
       n.lastPageId = n.lastPageId ? ids.get(n.lastPageId) : undefined;
     } else {

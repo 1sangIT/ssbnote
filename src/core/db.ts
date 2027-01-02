@@ -105,6 +105,7 @@ export async function duplicateNotebook(id: string, name: string): Promise<Noteb
   const idMap = new Map<string, string>();
   const clones = pages.map((p) => { const c = clonePage(p, copy.id); idMap.set(p.id, c.id); return c; });
   for (const p of clones) for (const o of p.objects) if ((o.type === 'link' || o.type === 'box') && o.pageId) o.pageId = idMap.get(o.pageId) ?? o.pageId;
+  if (copy.outline) copy.outline = copy.outline.map((it) => ({ ...it, pageId: idMap.get(it.pageId) ?? it.pageId }));
   copy.pageOrder = clones.map((p) => p.id);
   copy.lastPageId = (src.lastPageId && idMap.get(src.lastPageId)) || copy.pageOrder[0];
   await saveNotebookWithPages(copy, clones);
