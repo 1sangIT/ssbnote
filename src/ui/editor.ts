@@ -1,6 +1,6 @@
 import { atomicWrite, copyPagesTo, getAsset, getDeletedPages, getNotebook, getPages, listNotebooks, purgePage, putAsset, putNotebook, putPage } from '../core/db';
 import { History } from '../core/history';
-import { clonePage, contentOf, newPage, uid, type BoxFill, type BoxObject, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
+import { clonePage, contentOf, newPage, paperDimensions, resizeContent, uid, type PaperPreset, type BoxFill, type BoxObject, type LinkObject, type Notebook, type OutlineItem, type Page, type PageContent, type PageObject, type TextObject } from '../core/model';
 import { Saver, type SaveState } from '../core/saver';
 import { searchPages } from '../core/search';
 import { moveOutline } from '../core/outline';
@@ -879,12 +879,27 @@ export async function openEditor(root: HTMLElement, notebookId: string): Promise
     const p = page();
     if (p.pdf) return toast('PDF 페이지는 원본이 배경이므로 종이를 바꿀 수 없습니다. 새 페이지를 추가해 사용하세요.');
     stage.endInteraction();
-    const result = await paperDialog(p, notebook.defaultPaper);
+    const result = await paperDialog(p, notebook.defaultPaper, pages.length);
     if (!result || page() !== p) return;
     history(p).push(contentOf(p));
     apply(p, result.content);
     stage.refresh();
     if (result.asDefault) { notebook.defaultPaper = result.preset; touchBook(); }
+    if (result.allSizes) resizeOtherPages(p, result.preset);
+  }
+  /** 나머지 쪽의 크기·방향을 맞춘다. 무늬·색은 그대로 두고, 원본이 배경인 PDF 쪽은 건너뛴다 */
+  function resizeOtherPages(current: Page, preset: PaperPreset) {
+    const { size, orientation } = preset;
+    notebook.defaultPaper = { ...notebook.defaultPaper, size, orientation };
+    touchBook();
+    const { width, height } = paperDimensions(size, orientation);
+    const targets = pages.filter((q) => q !== current && !q.pdf && (Math.abs(q.width - width) > 0.5 || Math.abs(q.height - height) > 0.5));
+    for (const q of targets) {
+      history(q).push(contentOf(q));
+      apply(q, resizeContent(contentOf(q), width, height));
+    }
+    const skipped = pages.filter((q) => q.pdf).length;
+    toast(`다른 ${targets.length}쪽의 크기를 바꿨습니다.${skipped ? ` PDF ${skipped}쪽은 그대로입니다.` : ''} 되돌리기는 각 쪽에서 ↶를 누르세요.`);
   }
   async function defaultPaperDialog() {
     const fields = presetFieldsWithPreview(notebook.defaultPaper);

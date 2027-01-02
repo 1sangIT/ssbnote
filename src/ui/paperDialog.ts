@@ -56,7 +56,7 @@ export function presetOf(page: Page, fallback: PaperPreset): PaperPreset {
 }
 
 /** 종이 변경: 미리보기 후 적용. 크기·방향을 바꾸면 내용을 비율 유지하여 새 용지 안에 맞춘다. */
-export async function paperDialog(page: Page, fallback: PaperPreset): Promise<{ content: PageContent; preset: PaperPreset; asDefault: boolean } | undefined> {
+export async function paperDialog(page: Page, fallback: PaperPreset, pageCount = 1): Promise<{ content: PageContent; preset: PaperPreset; asDefault: boolean; allSizes: boolean } | undefined> {
   const start = presetOf(page, fallback);
   const preview = h('div', { class: 'paper-preview' });
   const note = h('p', { class: 'muted' });
@@ -79,8 +79,11 @@ export async function paperDialog(page: Page, fallback: PaperPreset): Promise<{ 
   };
   const fields = presetFields(start, () => void draw());
   const asDefault = h('input', { type: 'checkbox' });
+  const allSizes = h('input', { type: 'checkbox' });
   void draw();
-  const result = await modal('종이 변경', [preview, ...fields.nodes, note, h('label', { class: 'check' }, asDefault, '이 노트북의 새 페이지 기본값으로도 사용')],
+  const result = await modal('종이 변경', [preview, ...fields.nodes, note,
+    ...(pageCount > 1 ? [h('label', { class: 'check' }, allSizes, `모든 쪽(${pageCount}쪽)의 크기·방향도 바꾸기 (무늬·색은 각 쪽 그대로, PDF 쪽 제외)`)] : []),
+    h('label', { class: 'check' }, asDefault, '이 노트북의 새 페이지 기본값으로도 사용')],
     [{ label: '취소', value: '' }, { label: '적용', value: 'ok', primary: true }]).result;
-  return result === 'ok' ? { content: build(), preset: fields.value, asDefault: asDefault.checked } : undefined;
+  return result === 'ok' ? { content: build(), preset: fields.value, asDefault: asDefault.checked, allSizes: allSizes.checked } : undefined;
 }
